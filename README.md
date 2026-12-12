@@ -39,7 +39,7 @@ Useful flags for the smoke test:
 npm run fetch:token -- --mint <solana-mint>     # inspect any token
 npm run fetch:token -- --discover               # pick the newest, most liquid pool
 npm run fetch:token -- --pool <pool-address>    # force a pool for OHLCV
-npm run fetch:token -- --json                   # machine-readable dump
+npm run fetch:token -- --json                   # machine-readable dump (alias: --format json)
 npm run fetch:token -- --fresh                  # bypass the cache
 ```
 

@@ -96,6 +96,11 @@ function parseArgs(argv: string[]): Args {
       case "--json":
         args.json = true;
         break;
+      case "--format":
+        if (next !== "json" && next !== "text") throw new Error("--format expects json or text");
+        args.json = next === "json";
+        i += 1;
+        break;
       default:
         if (flag?.startsWith("--")) throw new Error(`Unknown flag ${flag}`);
     }
@@ -119,6 +124,9 @@ const short = (address: string): string =>
 
 const iso = (unixSeconds: number): string => new Date(unixSeconds * 1000).toISOString();
 
+/** Human-readable output. Silenced by --json so stdout stays parseable. */
+let log: (...args: unknown[]) => void = (...args) => console.log(...args);
+
 function provenanceLabel(provenance: Provenance): string {
   if (!provenance.cached) return "fresh";
   const ageSeconds = Math.round(provenance.cacheAgeMs / 1000);
@@ -126,7 +134,7 @@ function provenanceLabel(provenance: Provenance): string {
 }
 
 function step(label: string, result: { provenance: Provenance }): void {
-  console.log(
+  log(
     `\n▸ ${label}\n  ${result.provenance.endpoint}  [${provenanceLabel(result.provenance)}]`,
   );
 }
@@ -149,6 +157,7 @@ function pickLiquidPool(pools: NormalizedPool[], preferred: string | null): Norm
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.json) log = () => {};
   const loadedKeys = loadEnvFile();
   const cacheDir = defaultCacheDir();
 
@@ -163,11 +172,11 @@ async function main(): Promise<void> {
   });
 
   if (!args.json) {
-    console.log("Chum — Coingecko smoke test");
-    console.log(`Network: ${SOLANA_NETWORK_ID}`);
-    console.log(`Base URL: ${client.transport.baseUrl || DEFAULT_BASE_URL}`);
-    console.log(`Cache: ${cacheDir}${args.fresh ? " (bypassed for this run)" : ""}`);
-    console.log(
+    log("Chum — Coingecko smoke test");
+    log(`Network: ${SOLANA_NETWORK_ID}`);
+    log(`Base URL: ${client.transport.baseUrl || DEFAULT_BASE_URL}`);
+    log(`Cache: ${cacheDir}${args.fresh ? " (bypassed for this run)" : ""}`);
+    log(
       `API key: ${loadedKeys.includes("COINGECKO_API_KEY") ? "loaded from .env" : "from the environment"} (value never printed)`,
     );
   }
@@ -178,14 +187,14 @@ async function main(): Promise<void> {
   // 1. Ping — proves the key and the base URL before spending real calls.
   const ping = await client.ping(callOptions);
   step("Ping", ping);
-  console.log(`  gecko_says: ${ping.data.gecko_says}`);
+  log(`  gecko_says: ${ping.data.gecko_says}`);
 
   // 2. Plan / rate limit / remaining credits.
   const usage = await client.usage(callOptions);
   step("API usage", usage);
-  console.log(`  plan: ${usage.data.plan}`);
-  console.log(`  rate limit: ${int(usage.data.rate_limit_request_per_minute)} req/min`);
-  console.log(`  monthly calls left: ${int(usage.data.current_remaining_monthly_calls)}`);
+  log(`  plan: ${usage.data.plan}`);
+  log(`  rate limit: ${int(usage.data.rate_limit_request_per_minute)} req/min`);
+  log(`  monthly calls left: ${int(usage.data.current_remaining_monthly_calls)}`);
   report["usage"] = usage.data;
 
   // 3. New Solana pools (discovery).
@@ -195,13 +204,13 @@ async function main(): Promise<void> {
   );
   const newPools = normalizePools(newPoolsRaw.data);
   step("New Solana pools", newPoolsRaw);
-  console.log(`  ${newPools.length} pools returned on page 1`);
+  log(`  ${newPools.length} pools returned on page 1`);
   const newest = newPools
     .slice()
     .sort((a, b) => (b.reserveUsd ?? -1) - (a.reserveUsd ?? -1))
     .slice(0, 5);
   for (const pool of newest) {
-    console.log(
+    log(
       `  · ${pool.name.padEnd(28)} ${usd(pool.reserveUsd).padStart(14)} reserve  ` +
         `24h vol ${usd(pool.volumeUsd.h24)}  age ${pool.ageHours === null ? "unavailable" : `${pool.ageHours.toFixed(1)}h`}`,
     );
@@ -225,19 +234,19 @@ async function main(): Promise<void> {
     mint = DEFAULT_MINT;
     selectionNote = "demo default; pass --discover for the newest pool or --mint <address>";
   }
-  console.log(`\nSelected token: ${mint} (${selectionNote})`);
+  log(`\nSelected token: ${mint} (${selectionNote})`);
 
   // 5. Token info: security flags + holder concentration.
   const infoRaw = await client.getTokenInfo({ address: mint }, callOptions);
   const info = normalizeTokenInfo(infoRaw.data);
   step("Token info (security)", infoRaw);
-  console.log(`  ${info.name ?? "unavailable"} (${info.symbol ?? "?"}) · ${info.mint}`);
-  console.log(`  decimals: ${int(info.decimals)} · CoinGecko id: ${info.coingeckoCoinId ?? "unavailable"}`);
-  console.log(`  mint authority:   ${authority(info.mintAuthorityActive, "deployer can mint more", "supply is fixed")}`);
-  console.log(`  freeze authority: ${authority(info.freezeAuthorityActive, "deployer can freeze wallets", "holders cannot be frozen")}`);
-  console.log(`  honeypot flag: ${info.isHoneypot ?? "unavailable"}`);
-  console.log(`  holders: ${int(info.holdersCount)} · top 10 hold ${pct(info.top10HolderPct)}`);
-  console.log(`  GeckoTerminal score: ${info.gtScore === null ? "unavailable" : info.gtScore.toFixed(2)}${info.gtVerified ? " (verified)" : ""}`);
+  log(`  ${info.name ?? "unavailable"} (${info.symbol ?? "?"}) · ${info.mint}`);
+  log(`  decimals: ${int(info.decimals)} · CoinGecko id: ${info.coingeckoCoinId ?? "unavailable"}`);
+  log(`  mint authority:   ${authority(info.mintAuthorityActive, "deployer can mint more", "supply is fixed")}`);
+  log(`  freeze authority: ${authority(info.freezeAuthorityActive, "deployer can freeze wallets", "holders cannot be frozen")}`);
+  log(`  honeypot flag: ${info.isHoneypot ?? "unavailable"}`);
+  log(`  holders: ${int(info.holdersCount)} · top 10 hold ${pct(info.top10HolderPct)}`);
+  log(`  GeckoTerminal score: ${info.gtScore === null ? "unavailable" : info.gtScore.toFixed(2)}${info.gtVerified ? " (verified)" : ""}`);
   report["tokenInfo"] = info;
 
   // 6. Top holders. A token Coingecko has not indexed yet returns 404 — show
@@ -251,17 +260,17 @@ async function main(): Promise<void> {
     );
     holders = normalizeTopHolders(holdersRaw.data);
     step(`Top ${args.holders} holders`, holdersRaw);
-    console.log(`  updated: ${holders.lastUpdatedAt ?? "unavailable"}`);
+    log(`  updated: ${holders.lastUpdatedAt ?? "unavailable"}`);
     for (const holder of holders.holders) {
-      console.log(
+      log(
         `  ${String(holder.rank).padStart(2)}. ${short(holder.address)}  ${pct(holder.percentage).padStart(8)}  ${usd(holder.valueUsd).padStart(15)}${holder.label ? `  (${holder.label})` : ""}`,
       );
     }
-    console.log(`  sum shown: ${pct(holders.topHoldersPct)}`);
+    log(`  sum shown: ${pct(holders.topHoldersPct)}`);
   } catch (error) {
     if (!(error instanceof CoingeckoError) || error.status !== 404) throw error;
     holdersUnavailable = "Coingecko has no holder data for this token yet (HTTP 404)";
-    console.log(`\n▸ Top ${args.holders} holders\n  ${holdersUnavailable}`);
+    log(`\n▸ Top ${args.holders} holders\n  ${holdersUnavailable}`);
   }
   report["topHolders"] = holders ?? { unavailable: holdersUnavailable };
 
@@ -273,7 +282,7 @@ async function main(): Promise<void> {
   const pools = normalizePools(poolsRaw.data);
   step("Token top pools", poolsRaw);
   for (const pool of pools.slice(0, 5)) {
-    console.log(
+    log(
       `  · ${pool.dexId ?? "?"}  ${short(pool.poolAddress)}  reserve ${usd(pool.reserveUsd).padStart(14)}  ` +
         `24h vol ${usd(pool.volumeUsd.h24).padStart(14)}  age ${pool.ageHours === null ? "?" : `${pool.ageHours.toFixed(0)}h`}`,
     );
@@ -282,7 +291,7 @@ async function main(): Promise<void> {
   if (!pool) {
     throw new CoingeckoDataError("token_top_pools", "no pools returned for this token");
   }
-  console.log(`  using pool ${pool.poolAddress} (${pool.dexId ?? "unknown dex"}, reserve ${usd(pool.reserveUsd)})`);
+  log(`  using pool ${pool.poolAddress} (${pool.dexId ?? "unknown dex"}, reserve ${usd(pool.reserveUsd)})`);
   report["pools"] = pools;
 
   // 8. Live price mark.
@@ -298,10 +307,10 @@ async function main(): Promise<void> {
   );
   const price = normalizeTokenPrice(priceRaw.data, mint);
   step("Token price", priceRaw);
-  console.log(`  price USD: ${usd(price.priceUsd)}`);
-  console.log(`  market cap: ${usd(price.marketCapUsd)} · 24h vol: ${usd(price.h24VolumeUsd)}`);
-  console.log(`  24h change: ${pct(price.h24ChangePct)} · total reserve: ${usd(price.totalReserveUsd)}`);
-  console.log(`  last trade: ${price.lastTradeAt ?? "unavailable"}`);
+  log(`  price USD: ${usd(price.priceUsd)}`);
+  log(`  market cap: ${usd(price.marketCapUsd)} · 24h vol: ${usd(price.h24VolumeUsd)}`);
+  log(`  24h change: ${pct(price.h24ChangePct)} · total reserve: ${usd(price.totalReserveUsd)}`);
+  log(`  last trade: ${price.lastTradeAt ?? "unavailable"}`);
   report["price"] = price;
 
   // 9. Minute candles — the Replay and storm inputs.
@@ -311,23 +320,23 @@ async function main(): Promise<void> {
   );
   const ohlcv = normalizeOhlcv(ohlcvRaw.data);
   step(`Pool OHLCV · minute · ${ohlcv.base?.symbol ?? "?"}/${ohlcv.quote?.symbol ?? "?"}`, ohlcvRaw);
-  console.log(`  candles: ${ohlcv.candles.length} (dropped ${ohlcv.dropped} malformed rows)`);
+  log(`  candles: ${ohlcv.candles.length} (dropped ${ohlcv.dropped} malformed rows)`);
   if (ohlcv.candles.length === 0) {
-    console.log("  no minute candles returned for this pool — try another pool with --pool");
+    log("  no minute candles returned for this pool — try another pool with --pool");
   } else {
     const first = ohlcv.candles[0];
     const last = ohlcv.candles[ohlcv.candles.length - 1];
     if (first && last) {
-      console.log(`  window: ${iso(first.timestamp)} → ${iso(last.timestamp)}`);
-      console.log(`  last close: ${usd(last.close)} · window high ${usd(Math.max(...ohlcv.candles.map((c) => c.high)))} · low ${usd(Math.min(...ohlcv.candles.map((c) => c.low)))}`);
-      console.log(`  total volume (USD): ${usd(ohlcv.candles.reduce((sum, c) => sum + c.volume, 0))}`);
+      log(`  window: ${iso(first.timestamp)} → ${iso(last.timestamp)}`);
+      log(`  last close: ${usd(last.close)} · window high ${usd(Math.max(...ohlcv.candles.map((c) => c.high)))} · low ${usd(Math.min(...ohlcv.candles.map((c) => c.low)))}`);
+      log(`  total volume (USD): ${usd(ohlcv.candles.reduce((sum, c) => sum + c.volume, 0))}`);
       const malformed = ohlcv.candles.filter(
         (c) => c.high < c.low || c.open > c.high || c.close > c.high || c.open < c.low || c.close < c.low,
       ).length;
-      console.log(`  consistency check: ${malformed === 0 ? "all candles have low ≤ open/close ≤ high" : `${malformed} candles break low ≤ open/close ≤ high`}`);
-      console.log("  last 5 candles (ISO · open · high · low · close · volume USD):");
+      log(`  consistency check: ${malformed === 0 ? "all candles have low ≤ open/close ≤ high" : `${malformed} candles break low ≤ open/close ≤ high`}`);
+      log("  last 5 candles (ISO · open · high · low · close · volume USD):");
       for (const candle of ohlcv.candles.slice(-5)) {
-        console.log(
+        log(
           `    ${iso(candle.timestamp)}  ${candle.open.toPrecision(6)}  ${candle.high.toPrecision(6)}  ${candle.low.toPrecision(6)}  ${candle.close.toPrecision(6)}  ${candle.volume.toFixed(2)}`,
         );
       }
@@ -352,11 +361,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log("\n" + "-".repeat(72));
-  console.log(`${COINGECKO_ATTRIBUTION} — ${COINGECKO_ATTRIBUTION_URL}`);
-  console.log(`HTTP requests sent: ${client.requestCount} · retries: ${retries.length}`);
-  console.log("All values above came from the Coingecko API for this run (or a labelled cache entry).");
-  console.log("Verify by hand: https://www.geckoterminal.com/solana/pools/" + pool.poolAddress);
+  log("\n" + "-".repeat(72));
+  log(`${COINGECKO_ATTRIBUTION} — ${COINGECKO_ATTRIBUTION_URL}`);
+  log(`HTTP requests sent: ${client.requestCount} · retries: ${retries.length}`);
+  log("All values above came from the Coingecko API for this run (or a labelled cache entry).");
+  log("Verify by hand: https://www.geckoterminal.com/solana/pools/" + pool.poolAddress);
 }
 
 main().catch((error: unknown) => {

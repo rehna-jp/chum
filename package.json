@@ -12,7 +12,7 @@
     "packages/*"
   ],
   "scripts": {
-    "fetch:token": "npm run build --workspace @chum/core && npm run fetch:token --workspace @chum/data",
+    "fetch:token": "npm run build --workspace @chum/core && tsx packages/data/scripts/fetch-token.ts",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck",
     "test": "npm run test --workspaces --if-present",
