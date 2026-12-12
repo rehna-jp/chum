@@ -1,0 +1,28 @@
+{
+  "name": "chum",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Paper-trading battle royale on long-tail Solana tokens.",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "fetch:token": "npm run build --workspace @chum/core && npm run fetch:token --workspace @chum/data",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run typecheck",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "dev": "echo \"No dev servers yet. Build order step 1 is the Coingecko client: npm run fetch:token\" && exit 0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

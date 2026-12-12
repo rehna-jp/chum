@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# secrets — never commit
+.env
+.env.*
+!.env.example
+
+# build output
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# local caches (real API responses, may be large)
+.cache/
+
+# test / coverage
+coverage/
+
+# logs and OS noise
+*.log
+.DS_Store
