@@ -5,9 +5,9 @@ Paper-trading battle royale on long-tail Solana tokens. **Don't be the chum.**
 Built for the Coingecko Long Tail hackathon, **Trading & Financial Markets** track. Every price,
 fill and result comes from real Coingecko data. All money is paper.
 
-> Status: step 1 of the build order is done — the Coingecko client, cache, rate-limit handling and
-> an end-to-end smoke test. The game server, fill engine and frontend are next (see
-> `docs/PROGRESS.md`).
+> Status: build order steps 1–2 are done — the Coingecko client (cache, rate limits, provenance)
+> and the pure fill engine with unit tests. The basket builder, game server and frontend are next
+> (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -28,7 +28,7 @@ never printed or included in logs, URLs or error messages.
 | --- | --- |
 | `npm install` | Install all workspace dependencies |
 | `npm run fetch:token` | Coingecko smoke test against one real Solana token |
-| `npm test` | Unit tests (retry, cache, normalization) |
+| `npm test` | Unit tests: fill engine, retry, cache, normalization |
 | `npm run typecheck` | TypeScript across all workspaces |
 | `npm run build` | Compile the packages |
 | `npm run dev` | Not wired yet — no app to serve until the game loop lands |
@@ -85,6 +85,33 @@ How the data layer behaves:
   3 retries. `401/403/404` fail fast with the Coingecko `error_code` in the message.
 - **Attribution.** `Data provided by CoinGecko` is shown wherever Coingecko data appears; the
   constant lives in `packages/core/src/config.ts`.
+
+## Fill engine and slippage model
+
+`packages/core/src/fills.ts` is pure: it takes a side, size, mid price, pool liquidity, fee and
+timestamp, and returns a receipt or a rejection. No network calls, no hidden state.
+
+Constant-product approximation (documented as an approximation, not a route simulation):
+
+```
+R = liquidityUsd / 2
+buy  effectivePrice = mid × (1 + s/R) × (1 + fee)
+sell effectivePrice = mid × (1 − s/(R + s)) × (1 − fee)
+```
+
+- `sizeUsd` is the trade notional at mid (`units = sizeUsd / mid`). The cash actually moved is
+  `totalUsd`: `sizeUsd + slippageUsd + feeUsd` on a buy, `sizeUsd − slippageUsd − feeUsd` on a sell.
+- **Slippage and fee are separate** on the receipt. `slippagePct`/`slippageUsd` are price impact
+  before fees; `feeUsd` is the fee. Default fee is 0.30% (`DEFAULT_FEE_RATE`), configurable per call.
+- **Position cap:** a single trade may not exceed 5% of pool liquidity
+  (`MAX_POSITION_FRACTION_OF_LIQUIDITY`). Rejections return a reason and the cap, so the UI can show
+  it. Zero or missing liquidity is rejected instead of producing a fill.
+- The receipt carries `midPrice`, `priceBeforeFee`, `effectivePrice`, `slippagePct`, `slippageUsd`,
+  `feeRate`, `feeUsd`, `grossUsd`, `totalUsd`, `units`, `liquidityUsd`, `reserveUsd`,
+  `positionCapUsd`, `liquiditySharePct`, `source` and `timestamp`.
+
+Example: buying $1,000 against a $100,000 pool at mid $1 → `R = 50,000`, impact `1,000/50,000 = 2%`,
+effective price `1.02306`, total cost `$1,023.06` ($20 impact + $3.06 fee).
 
 ## How Solana is used
 

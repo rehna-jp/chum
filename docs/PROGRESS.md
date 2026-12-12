@@ -4,7 +4,7 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 
 ## Must
 - [x] Coingecko client + cache
-- [ ] Fill engine + unit tests
+- [x] Fill engine + unit tests
 - [ ] Basket builder + reject reasons
 - [ ] Game loop + cuts
 - [ ] Replay mode (2 scenarios)
@@ -28,37 +28,30 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 ## Log
 (newest first)
 
-### 2026-12-12 — Repo scaffold + Coingecko data layer (build order step 1)
+### 2026-12-12 — Fill engine + unit tests (build order step 2)
 
 Done:
-- TypeScript monorepo scaffold: npm workspaces, `packages/core`, `packages/data`, placeholder
-  `apps/web`, `apps/server`, `data/replays`. `.gitignore` covers `.env`, `.cache/`, build output.
-  `.env.example` has placeholders only; the real key stays in `.env` and is never printed.
-- Endpoints and response fields verified on the live Coingecko Docs MCP
-  (`https://docs.coingecko.com/mcp`, OpenAPI `pro-api.json`) — not from memory:
-  - `GET /onchain/networks/{network}/new_pools`
-  - `GET /onchain/networks/{network}/tokens/{address}/info` (has `mint_authority`,
-    `freeze_authority`, `is_honeypot`, `holders.distribution_percentage.top_10`)
-  - `GET /onchain/networks/{network}/tokens/{address}/top_holders` (`holders`, `percentage`, `value`)
-  - `GET /onchain/networks/{network}/tokens/{token_address}/pools` (`reserve_in_usd`, `volume_usd`)
-  - `GET /onchain/simple/networks/{network}/token_price/{addresses}`
-  - `GET /onchain/networks/{network}/pools/{pool_address}/ohlcv/{timeframe}`
-    (`ohlcv_list` = `[timestamp, open, high, low, close, volume]`, newest first)
-- `packages/data`: typed client, `{ data, provenance }` on every call, memory + disk cache with
-  per-endpoint TTLs, in-flight request collapse, 150 ms request spacing (500 RPM plan), and
-  `429`/`5xx` retries honouring `Retry-After`. Normalizers convert Coingecko's numeric strings to
-  `number | null` — never to zero.
-- `npm run fetch:token` smoke test: ping, plan/usage, new pools, token info, top holders, top pools,
-  price, minute OHLCV, with a consistency check on candles and a GeckoTerminal link for manual
-  verification. Verified against Bonk: revoked mint/freeze authority, 1,015,297 holders, top 10 =
-  40.39%, $193.5k pool, 60 minute candles.
-- 10 unit tests: retry/`Retry-After`, bounded retries, no retry on 4xx, cache hit + provenance,
-  `fresh` bypass, request collapse, normalization and OHLCV validation.
+- `packages/core/src/fills.ts`: pure `priceFill(request)` implementing spec 6.2 —
+  `R = liquidityUsd / 2`, buy `mid × (1 + s/R) × (1 + fee)`, sell `mid × (1 − s/(R + s)) × (1 − fee)`.
+- Results are `{ ok: true, receipt }` or `{ ok: false, rejection }` so the UI shows why a trade was
+  refused instead of throwing. Rejection codes: `POSITION_CAP`, `INSUFFICIENT_LIQUIDITY`,
+  `INVALID_SIZE`, `INVALID_MID_PRICE`, `INVALID_FEE`, `INVALID_SIDE`.
+- Receipt carries mid, price before fee, effective price, slippage % and USD, fee rate and USD,
+  gross/total USD, units, liquidity used, `R`, position cap, liquidity share, source, timestamp.
+  Slippage excludes the fee, so the two are never double counted; buy totals reconcile to
+  `size + slippage + fee`, sell totals to `size − slippage − fee`.
+- Config in `packages/core/config.ts`: `PROJECT_NAME` (single source), `DEFAULT_FEE_RATE = 0.003`,
+  `MAX_POSITION_FRACTION_OF_LIQUIDITY = 0.05`, `DEFAULT_PRICE_SOURCE`.
+- 5% cap is enforced on both sides; exactly at the cap is allowed, one cent over is rejected.
+  At the cap on a buy the model gives 10% impact — the worst case a player can hit.
+- 11 unit tests: buy, sell, configurable fee (0% and 1%), cap boundary and rejection, tiny trade,
+  trade at the cap, zero/negative/NaN liquidity, invalid inputs, receipt reconciliation, source and
+  timestamp, `maxTradeSizeUsd`. Total suite is now 21 tests (11 core + 10 data).
 
 Notes:
-- Brand-new Solana pools often return `404` from `top_holders` (not indexed yet). The smoke test
-  reports that instead of inventing concentration; the basket filter must treat it as a reject.
-- Smoke test defaults to Bonk for a stable hand-check run; `--discover` uses the newest pool.
-- `npm run lint` is an alias for typecheck until a linter is added.
+- `sizeUsd` is notional at mid; `totalUsd` is the cash actually moved. Documented in the README so
+  the receipt can never look like the mid price was the executed price.
+- Timestamp is optional and defaults to now; tests inject a fixed value. No other impurity in core.
 
-Next: fill engine in `packages/core` (slippage, fees, 5% position cap) with unit tests.
+Next: basket builder in `packages/data` — liquidity and pool-age floors, mint/freeze authority,
+top-10 concentration, and a visible reject reason per token.
