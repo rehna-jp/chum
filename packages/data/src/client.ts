@@ -27,6 +27,8 @@ export const ENDPOINTS = {
   usage: "/key",
   networks: "/onchain/networks",
   newPools: "/onchain/networks/{network}/new_pools",
+  trendingPools: "/onchain/networks/{network}/trending_pools",
+  megafilterPools: "/onchain/pools/megafilter",
   tokenInfo: "/onchain/networks/{network}/tokens/{address}/info",
   topHolders: "/onchain/networks/{network}/tokens/{address}/top_holders",
   tokenTopPools: "/onchain/networks/{network}/tokens/{token_address}/pools",
@@ -39,6 +41,8 @@ export type PoolSort = "h24_volume_usd_liquidity_desc" | "h24_tx_count_desc" | "
 
 export interface CacheTtlConfig {
   newPoolsMs: number;
+  trendingPoolsMs: number;
+  megafilterPoolsMs: number;
   tokenInfoMs: number;
   topHoldersMs: number;
   tokenTopPoolsMs: number;
@@ -49,6 +53,8 @@ export interface CacheTtlConfig {
 
 export const DEFAULT_TTL: CacheTtlConfig = {
   newPoolsMs: 30_000,
+  trendingPoolsMs: 60_000,
+  megafilterPoolsMs: 60_000,
   tokenInfoMs: 5 * 60_000,
   topHoldersMs: 5 * 60_000,
   tokenTopPoolsMs: 60_000,
@@ -260,6 +266,93 @@ export class CoingeckoClient {
         include_gt_community_data: params.includeGtCommunityData,
       },
       this.#ttl.newPoolsMs,
+      options,
+    );
+  }
+
+  /** `GET /onchain/networks/{network}/trending_pools` */
+  async getTrendingPools(
+    params: {
+      network?: string;
+      page?: number;
+      duration?: "5m" | "1h" | "6h" | "24h";
+      include?: Array<"base_token" | "quote_token" | "dex">;
+      includeGtCommunityData?: boolean;
+    } = {},
+    options: CallOptions = {},
+  ): Promise<Result<PoolsListResponse>> {
+    const network = assertSegment("network", params.network ?? SOLANA_NETWORK_ID);
+    const path = ENDPOINTS.trendingPools.replace("{network}", network);
+    return this.#call<PoolsListResponse>(
+      ENDPOINTS.trendingPools,
+      path,
+      {
+        page: params.page,
+        duration: params.duration,
+        include: params.include?.join(","),
+        include_gt_community_data: params.includeGtCommunityData,
+      },
+      this.#ttl.trendingPoolsMs,
+      options,
+    );
+  }
+
+  /**
+   * `GET /onchain/pools/megafilter` — cross-network pool screener.
+   * Filters are applied server-side, so use them to narrow before paying for
+   * per-token calls. Available on plans that include the onchain megafilter.
+   */
+  async getMegafilterPools(
+    params: {
+      networks?: string | string[];
+      page?: number;
+      sort?:
+        | "m5_trending"
+        | "h1_trending"
+        | "h6_trending"
+        | "h24_trending"
+        | "h24_volume_usd_desc"
+        | "h24_volume_usd_asc"
+        | "reserve_in_usd_desc"
+        | "reserve_in_usd_asc"
+        | "pool_created_at_desc"
+        | "fdv_usd_desc"
+        | "fdv_usd_asc";
+      reserveInUsdMin?: number;
+      reserveInUsdMax?: number;
+      poolCreatedHourMin?: number;
+      poolCreatedHourMax?: number;
+      h24VolumeUsdMin?: number;
+      top10HoldersPercentageMax?: number;
+      holderCountMin?: number;
+      checks?: Array<"no_honeypot" | "good_gt_score" | "on_coingecko" | "has_social">;
+      includeUnknownHoneypotTokens?: boolean;
+      include?: Array<"base_token" | "quote_token" | "dex">;
+    } = {},
+    options: CallOptions = {},
+  ): Promise<Result<PoolsListResponse>> {
+    const networks = Array.isArray(params.networks)
+      ? params.networks.join(",")
+      : (params.networks ?? SOLANA_NETWORK_ID);
+    return this.#call<PoolsListResponse>(
+      ENDPOINTS.megafilterPools,
+      ENDPOINTS.megafilterPools,
+      {
+        networks,
+        page: params.page,
+        sort: params.sort,
+        reserve_in_usd_min: params.reserveInUsdMin,
+        reserve_in_usd_max: params.reserveInUsdMax,
+        pool_created_hour_min: params.poolCreatedHourMin,
+        pool_created_hour_max: params.poolCreatedHourMax,
+        h24_volume_usd_min: params.h24VolumeUsdMin,
+        top_10_holders_percentage_max: params.top10HoldersPercentageMax,
+        holder_count_min: params.holderCountMin,
+        checks: params.checks?.join(","),
+        include_unknown_honeypot_tokens: params.includeUnknownHoneypotTokens,
+        include: params.include?.join(","),
+      },
+      this.#ttl.megafilterPoolsMs,
       options,
     );
   }

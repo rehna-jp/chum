@@ -173,7 +173,8 @@ export interface NormalizedTokenInfo {
   categories: string[];
   launchpadCompleted: boolean | null;
   developerHoldingPct: number | null;
-  raw: TokenInfoAttributes;
+  /** Raw Coingecko attributes, kept for fields this project does not read yet. */
+  raw?: TokenInfoAttributes;
 }
 
 function authorityActive(value: unknown): boolean | null {
