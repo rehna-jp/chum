@@ -11,6 +11,23 @@ export {
   type PoolSort,
 } from "./client.js";
 export { FileCache, MemoryCache, TieredCache, type Cache, type CacheEntry } from "./cache.js";
+export {
+  DEFAULT_BASKET_CONFIG,
+  adjustedTop10Pct,
+  buildBasket,
+  evaluateCandidate,
+  mergeCandidates,
+  type BasketConfig,
+  type BasketDataClient,
+  type BasketMetrics,
+  type BasketReason,
+  type BasketReasonCode,
+  type BasketReport,
+  type BasketVerdict,
+  type BuildBasketOptions,
+  type CandidateSource,
+  type CandidateToken,
+} from "./basket.js";
 export { DATA_SOURCE_COINGECKO, SOLANA_NETWORK_ID } from "./constants.js";
 export { loadEnvFile, REPO_ROOT, requireApiKey } from "./env.js";
 export {

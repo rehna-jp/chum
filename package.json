@@ -13,11 +13,11 @@
   ],
   "scripts": {
     "fetch:token": "npm run build --workspace @chum/core && tsx packages/data/scripts/fetch-token.ts",
+    "basket": "npm run build --workspace @chum/core && tsx packages/data/scripts/build-basket.ts",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present",
     "dev": "echo \"No dev servers yet. Build order step 1 is the Coingecko client: npm run fetch:token\" && exit 0"
   },
   "devDependencies": {

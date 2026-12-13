@@ -5,9 +5,9 @@ Paper-trading battle royale on long-tail Solana tokens. **Don't be the chum.**
 Built for the Coingecko Long Tail hackathon, **Trading & Financial Markets** track. Every price,
 fill and result comes from real Coingecko data. All money is paper.
 
-> Status: build order steps 1–2 are done — the Coingecko client (cache, rate limits, provenance)
-> and the pure fill engine with unit tests. The basket builder, game server and frontend are next
-> (see `docs/PROGRESS.md`).
+> Status: build order steps 1–3 are done — the Coingecko client (cache, rate limits, provenance),
+> the pure fill engine with unit tests, and the basket builder that rejects tokens with a visible
+> reason. The game server and frontend are next (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -28,7 +28,8 @@ never printed or included in logs, URLs or error messages.
 | --- | --- |
 | `npm install` | Install all workspace dependencies |
 | `npm run fetch:token` | Coingecko smoke test against one real Solana token |
-| `npm test` | Unit tests: fill engine, retry, cache, normalization |
+| `npm run basket` | Build a basket from live data; prints every candidate and why it failed |
+| `npm test` | Unit tests: fill engine, basket checks, retry, cache, normalization |
 | `npm run typecheck` | TypeScript across all workspaces |
 | `npm run build` | Compile the packages |
 | `npm run dev` | Not wired yet — no app to serve until the game loop lands |
@@ -43,13 +44,26 @@ npm run fetch:token -- --json                   # machine-readable dump (alias: 
 npm run fetch:token -- --fresh                  # bypass the cache
 ```
 
+Useful flags for the basket builder:
+
+```bash
+npm run basket -- --limit 12                    # evaluate more candidates
+npm run basket -- --min-liquidity 25000         # loosen the liquidity floor
+npm run basket -- --min-age-hours 12            # loosen the pool-age floor
+npm run basket -- --max-top10 70                # loosen holder concentration
+npm run basket -- --source trending             # just one discovery source
+npm run basket -- --no-holder-list              # use Coingecko's top-10 figure only
+npm run basket -- --reject-unknown-honeypot     # strict: reject unknown honeypot status
+npm run basket -- --format json                 # full report as JSON
+```
+
 ## Layout
 
 ```
 apps/web/        Next.js frontend (not scaffolded yet)
 apps/server/     rooms, tick loop, fills, eliminations (not scaffolded yet)
-packages/core/   project constants; later the fill engine, scoring, storm logic
-packages/data/   Coingecko client, cache, normalizers, smoke-test script
+packages/core/   project constants, fill engine, scoring, storm logic (pure)
+packages/data/   Coingecko client, cache, normalizers, basket builder, scripts
 data/replays/    cached OHLCV scenarios (JSON)
 docs/            SPEC, PROGRESS, screenshots
 ```
@@ -63,6 +77,8 @@ Coingecko Docs MCP OpenAPI spec (`pro-api.json`) — not from memory.
 | Need | Endpoint | Fields we read |
 | --- | --- | --- |
 | Find candidate tokens | `GET /onchain/networks/{network}/new_pools` | `address`, `base_token_price_usd`, `pool_created_at`, `reserve_in_usd`, `volume_usd`, `relationships.base_token/dex` |
+| More candidates | `GET /onchain/networks/{network}/trending_pools` | same pool shape, ordered by 24h trending |
+| Screened candidates | `GET /onchain/pools/megafilter` | same pool shape; server-side filters available but local checks do the rejecting |
 | Security flags | `GET /onchain/networks/{network}/tokens/{address}/info` | `mint_authority`, `freeze_authority`, `is_honeypot`, `holders.count`, `holders.distribution_percentage.top_10`, `gt_score` |
 | Holder concentration | `GET /onchain/networks/{network}/tokens/{address}/top_holders` | `holders[].address`, `percentage`, `value` |
 | Liquidity and pool choice | `GET /onchain/networks/{network}/tokens/{token_address}/pools` | `address`, `reserve_in_usd`, `volume_usd.h24`, `pool_created_at`, `relationships.dex` |
@@ -85,6 +101,54 @@ How the data layer behaves:
   3 retries. `401/403/404` fail fast with the Coingecko `error_code` in the message.
 - **Attribution.** `Data provided by CoinGecko` is shown wherever Coingecko data appears; the
   constant lives in `packages/core/src/config.ts`.
+
+## Basket builder
+
+A room's basket is built only from tokens that pass every safety check. The builder lives in
+`packages/data/src/basket.ts`. Checks are a pure function (`evaluateCandidate`) over prepared data,
+so the rules are unit-tested without network calls; `buildBasket` only fetches, de-dupes and calls it.
+
+**Discovery.** Candidates come from up to three sources — `trending_pools`, `megafilter`, `new_pools`
+(default order) — merged by base mint. The deepest pool for a mint wins, and a token found by several
+sources keeps all of them. Quote assets and stables (wSOL, USDC, USDT) are never candidates. If one
+source fails (for example a plan without megafilter), the run continues and the failure is shown.
+
+**Checks.** Every candidate is printed with pass/fail; every failing check is listed, not just the
+first.
+
+| Check | Default threshold | On missing data |
+| --- | --- | --- |
+| Pool liquidity | ≥ $50,000 | reject (`LOW_LIQUIDITY`) |
+| Pool age | ≥ 24 hours | reject (`POOL_AGE_UNKNOWN`) |
+| Mint authority | revoked | reject if active or unknown |
+| Freeze authority | revoked | reject if active or unknown |
+| Top-10 holder concentration | ≤ 60% | reject (`TOP10_UNAVAILABLE`) |
+| Honeypot flag | `yes` rejected | `unknown` is a warning by default; `--reject-unknown-honeypot` makes it a failure |
+| Community suspicious reports | off by default | warn when any are present |
+
+Thresholds are configurable per run (`BasketConfig` and the `--` flags above). Unknowns fail closed:
+a token is never admitted because a number was missing, and a missing value is never rendered as zero.
+
+**Holder concentration.** The builder reads `top_holders`, removes pool addresses and burn addresses,
+and takes the top ten of what remains. If fewer than ten real holders are left — so the figure would
+understate whales — it falls back to Coingecko's `holders.distribution_percentage.top_10` and emits a
+`HOLDERS_PARTIAL` warning, so the change of source is visible. `--no-holder-list` skips the list
+entirely and uses the token-info figure.
+
+**Output.** `npm run basket` prints the rules in force, per-source counts, every candidate with its
+metrics and reasons, then the admitted basket with the fetch time of each token's data. `--format
+json` returns the whole report (`admitted`, `rejected`, `candidates`, `discovery`, `notes`,
+`apiCalls`, `generatedAt`) for the game server or tests. Coingecko attribution is printed with it.
+
+Real output from 2026-12-13 (6 candidates, 3 admitted):
+
+```
+FAIL  PONKE   liq  $824.7k  age 1085d  top10 50.97% (top_holders)
+      ✗ Mint authority is still active: the deployer can mint more supply.
+PASS  CLAUDIA liq  $515.1k  age   67d  top10 19.39% (top_holders)
+FAIL  DOOD    liq  $441.9k  age  583d  top10 67.06% (top_holders)
+      ✗ Top 10 hold 67.06% of supply; the maximum is 60%.
+```
 
 ## Fill engine and slippage model
 
@@ -115,10 +179,14 @@ effective price `1.02306`, total cost `$1,023.06` ($20 impact + $3.06 fee).
 
 ## How Solana is used
 
-Planned and not yet implemented: wallet sign-in (sign a message, no private keys on the server),
-on-chain mint and freeze authority checks against Coingecko's token info, an optional devnet entry
-vault, and a devnet memo receipt with the final standings. The Solana network id `solana` used by
-the Coingecko calls above is confirmed by the API's own resource ids (`solana_<mint>`).
+Mint and freeze authority status currently comes from Coingecko's token info (`mint_authority`,
+`freeze_authority`) and is one of the basket checks — active or unknown authority rejects a token.
+The Solana network id `solana` used by those calls is confirmed by the API's own resource ids
+(`solana_<mint>`).
+
+Planned and not yet implemented: an independent on-chain mint/freeze authority check (a "Should"
+item), wallet sign-in (sign a message, no private keys on the server), an optional devnet entry
+vault, and a devnet memo receipt with the final standings.
 
 ## Ground rules
 

@@ -13,8 +13,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --test test/*.test.ts",
+    "basket": "tsx scripts/build-basket.ts",
     "fetch:token": "tsx scripts/fetch-token.ts"
   },
   "dependencies": {
