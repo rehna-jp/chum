@@ -28,6 +28,59 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 ## Log
 (newest first)
 
+### 2026-12-13 — Game logic: portfolios, exit marking, cuts (build order step 4, core half)
+
+Done:
+- `packages/core/src/portfolio.ts`: pure portfolio state and fills.
+  `createPortfolio`, `applyFill`, `quoteExit`, `markPortfolio`, `indexMarks`, `isMarkPriceable`.
+  Fills are priced by the existing `priceFill`, so there is one slippage model, not two. Applying a
+  fill returns a new portfolio; the argument is never mutated. `PortfolioFill` records mint, released
+  cost basis, realised PnL and cash after the trade so the risk report can be built from history.
+- `applyFill` returns rejections instead of throwing: `INSUFFICIENT_CASH`, `INSUFFICIENT_POSITION`,
+  `MISSING_MARK`, plus every fill-engine code (`POSITION_CAP`, `INSUFFICIENT_LIQUIDITY`, …). Rejected
+  orders leave the portfolio untouched.
+- Exit marking simulates selling the entire position in one go against current pool liquidity, after
+  impact and fee. `quoteExit` is the same sell formula as the fill engine, with no position cap: a
+  player already over the cap still has to be marked. A test cross-checks `quoteExit` against
+  `priceFill` so the two can never drift apart.
+- Unpriceable positions fail closed: no mark, no price, or no usable liquidity means exit value 0,
+  `priceable: false`, a plain-language note, and the mint listed in `unpricedMints`. The position is
+  never valued at a stale mid price.
+- Portfolio marks carry cash, mid value (display only), exit value, equity = cash + exit value, PnL,
+  liquidation slippage and fees, and liquidity share per position. Mark provenance (source,
+  timestamp) rides along on every position.
+- `packages/core/src/standings.ts`: `rankStandings`, `resolveCut`, `revealEliminated`,
+  `determineWinners`. Ranking is on exit-value equity, so a big position in a thin pool loses to a
+  smaller one in a deep pool. Ties: PnL, then equity, then join order, then player id — fixed and
+  documented, with `sharedRank` so the UI can show a genuine tie rather than inventing a winner. A
+  test cuts a tie at the boundary and asserts the same player survives every time.
+- Cuts never remove the last player (`minSurvivors`, default 1) and clamp an over-large cut count
+  instead of throwing. The game ends at 1–3 survivors, all of whom are winners. An empty room is over
+  with no winner.
+- `revealEliminated` returns the eliminated players worst-first with `exitOrder`, their positions
+  marked to exit value, cash, liquidation cost and unpriced mints. Survivors are deliberately not
+  included: they stay hidden until their own cut.
+- `packages/core/src/rng.ts`: seeded mulberry32 `SeededRng` / `createRng` with `hashSeed` (FNV-1a),
+  `next`, `nextUint32`, `nextFloat`, unbiased `nextInt`, `chance`, `pick`, non-mutating `shuffle`, and
+  a loggable state snapshot. The sequence for seed `"chum"` is pinned in a test so stored replay seeds
+  cannot change meaning by accident.
+- 54 new unit tests (12 RNG, 23 portfolio/marking, 19 standings/cuts/reveal). Core is now 65 tests,
+  whole suite 94. `npm test`, `npm run typecheck`, `npm run build` all clean.
+
+Notes:
+- Cash and units are compared with a 1e-9 tolerance so a player can spend the whole balance or close a
+  position completely; a balance inside tolerance of zero is clamped to zero, never negative. A test
+  proves a $1,000 buy of a $1,000 balance costs $1,000.000000000002 and is accepted, while a $0.001
+  overspend is rejected.
+- Round-tripping at an unchanged price always loses the round trip: the tests pin the $45.61 loss on
+  a $1,000 buy/sell against a $100k pool, split between entry (20.00 + 3.06) and exit (19.61 + 2.94).
+- `realised + unrealised PnL = equity − starting bankroll` is asserted after a multi-token,
+  partially-sold sequence; it is the invariant the risk report will lean on.
+- Core stays pure: no network, no clock, no storage. Timestamps are still caller-supplied.
+
+Next: wire this into `apps/server` — room state, hidden positions, the tick loop that calls
+`markPortfolio` → `rankStandings` → `resolveCut` → `revealEliminated`.
+
 ### 2026-12-13 — Basket builder + reject reasons (build order step 3)
 
 Done:
