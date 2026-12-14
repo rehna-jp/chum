@@ -6,8 +6,8 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 - [x] Coingecko client + cache
 - [x] Fill engine + unit tests
 - [x] Basket builder + reject reasons
-- [ ] Game loop + cuts
-- [ ] Replay mode (2 scenarios) — cached data + playback core done; room/UI integration pending
+- [x] Game loop + cuts (server: rooms, round timer, hidden positions, core-driven cuts)
+- [ ] Replay mode (2 scenarios) — server + bots done; web UI pending
 - [ ] Post-game risk report
 - [ ] Wallet sign-in
 - [ ] Attribution in UI
@@ -27,6 +27,65 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 
 ## Log
 (newest first)
+
+### 2026-12-14 — WebSocket game server, shared protocol, headless bots (build order step 4 + 5)
+
+Done:
+- **`packages/protocol`** is the one wire contract, imported by the server now and the web client
+  later. `messages.ts` types every client frame and every server frame; `parse.ts` validates
+  untrusted input field by field (`parseClientMessageJson`, `decodeServerMessage`, display-name
+  cleaning, 16 KB frame cap). `PRIVATE_SERVER_MESSAGE_TYPES` (`room_state`, `portfolio`,
+  `order_ack`, `order_rejected`) marks the frames that must be built per socket. 9 tests.
+- **`apps/server/src/room.ts`** is the room state machine and is free of timers, sockets and
+  process state: `GameServer` calls `tick()`, then drains an outbox of
+  `{ audience: "room" | "player" }` events and routes them. A full 38-round game therefore runs in
+  milliseconds with a counter clock.
+- **Hidden positions are structural, not a convention.** `snapshot()` returns `PublicRoomState`,
+  which has no position fields; `you: PrivateSeat` is built only for the viewer; portfolio marks and
+  fill receipts are queued to one player. A cut reveals only the players it eliminated;
+  `cut.standings` is the full ranking (including them), `cut.revealed` is the eliminated only.
+  `test/hidden.test.ts` asserts over a whole game that no broadcast mentions `positions`, `fills`,
+  `cashUsd` or `portfolio`; `test/server.test.ts` repeats the check from two real clients.
+- **Round timer + cuts.** Round 1 opens at the window's first close, round N uses tick N−1; each
+  tick advances one round. Cuts are spaced evenly (`ceil((players − maxWinners) / cutCount)`), the
+  final cut lands on the last round, and `minSurvivors = maxWinners`, so a game always ends with
+  1–3 winners. A cut settles at the price players could trade at during that round
+  (`playback.at(round − 1)`), never the next tick's price. With 5 s rounds at 480× a 24 h window is
+  **38 rounds**; a faster tick means more rounds, not a shorter game.
+- **Number provenance.** Fills are stamped with the historical scenario time
+  (`source: "coingecko:replay"`), not the wall clock, so a receipt can be checked against the
+  cached candles. Held marks across a real data gap keep `holding: true` and `markAgeMs`
+  (PONKE: tick 10 holds the 02:33 close for 7 minutes). Replay liquidity is a snapshot and every
+  room carries a disclosure saying so **and** that Replay is not a basket admission.
+- **Eliminated books are frozen.** A spectator's equity stays at the mark that eliminated them;
+  a test ticks past the cut and proves it does not move, while survivors stay marked live. The bot
+  runner fails the run if any eliminated bot's final equity differs from its cut mark.
+- **Server.** One process: WebSocket for the game, `GET /health` (rooms, connections, protocol
+  version, scenario ids), `GET /` banner. Create/join/leave/start/set-name/place-order,
+  host migration, lobby rooms dropped when empty, finished rooms kept for a grace period.
+  Reconnect via `welcome.playerId` + `sessionToken` and `join_room.resume`; the stale socket is
+  closed with code 4001, so one seat never has two writers. `ws` + `@types/ws` only (free).
+- **Headless bots** (`npm run bots`): 4 strategies (momentum, dip, holder, trader) over the real
+  protocol, deterministic per seed with a seeded personality (size aggression, entry window, dip
+  trigger) so two bots on the same strategy no longer tie. Played both scenarios end to end:
+  - PONKE crash, 6 bots: winners −21.5% / −23.5% / −24.5%, cuts at rounds 13, 25 and 38; every
+    bot correctly finished down, with the big early buyer last.
+  - USELESS pump, 6 bots: winners +65.6% / +52.5% / +27.6%, cuts at 13, 25 and 38.
+  Slippage and fee cost per bot is printed; nothing looked implausible against the fill model.
+- **Tests: 142 total, all passing** — 74 core + 35 data + 9 protocol + 24 server (room invariants,
+  hidden-position guarantee, real-socket full game, resume, lobby list/leave). `npm run build`,
+  `npm run typecheck` and `npm test` clean.
+- Docs: new `docs/PROTOCOL.md` (message table, private-frame rule, reconnect, error codes, cut
+  schedule); rewrote `apps/server/README.md` (flags, bot runner, module map, number guarantees);
+  updated root `README.md` (status, commands, layout, server section, offline-Replay note) and
+  `AGENTS.md` (layout, commands).
+- Fixed while testing: a room smaller than `maxWinners` is clamped so it can still be won;
+  `maxWinners` is public in `PublicRoomState`; `revealed` players carry the display name the room
+  already shows; duplicate `room_list` waits in the socket tests now start from a message index.
+
+Next: the web client (`apps/web`) against this protocol — lobby, trade ticket, hidden-position
+board, cut reveal, then the post-game risk report.
+
 
 ### 2026-12-14 — Replay data + deterministic playback (build order step 5, data layer)
 

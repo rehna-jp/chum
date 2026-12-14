@@ -5,10 +5,11 @@ Paper-trading battle royale on long-tail Solana tokens. **Don't be the chum.**
 Built for the Coingecko Long Tail hackathon, **Trading & Financial Markets** track. Every price,
 fill and result comes from real Coingecko data. All money is paper.
 
-> Status: build order steps 1–4 plus the Replay data layer are done — the Coingecko client (cache,
+> Status: build order steps 1–5 plus the game server are done — the Coingecko client (cache,
 > rate limits, provenance), the pure fill engine with unit tests, the basket builder that rejects
-> tokens with a visible reason, portfolio marking/cuts, and two cached Replay scenarios with a
-> deterministic tick playback engine. The game server and frontend are next (see `docs/PROGRESS.md`).
+> tokens with a visible reason, portfolio marking/cuts, two cached Replay scenarios with a
+> deterministic tick playback engine, and a WebSocket room server with hidden positions, a round
+> timer, core-driven cuts and a headless bot table. The frontend is next (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -32,10 +33,12 @@ never printed or included in logs, URLs or error messages.
 | `npm run basket` | Build a basket from live data; prints every candidate and why it failed |
 | `npm run replay:build` | Fetch the two approved Replay windows from Coingecko and cache them in `data/replays/` |
 | `npm run replay:play` | Print a cached scenario tick by tick at accelerated speed |
-| `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, Replay validation/playback, retry, cache, normalization |
-| `npm run typecheck` | TypeScript across all workspaces |
-| `npm run build` | Compile the packages |
-| `npm run dev` | Not wired yet — no app to serve until the game loop lands |
+| `npm run dev:server` | Build the packages, then run the WebSocket game server |
+| `npm run bots` | Play a full game headlessly against a running server |
+| `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, Replay playback, protocol validation, room invariants, real-socket game |
+| `npm run typecheck` | Build, then TypeScript across all workspaces |
+| `npm run build` | Compile `packages/core`, `packages/data`, `packages/protocol`, `apps/server` |
+| `npm run dev` | Not wired yet — the web app is the remaining app |
 
 Useful flags for the smoke test:
 
@@ -70,15 +73,25 @@ npm run replay:play -- --id ponke-crash-2026-12-11 --speed 960 --tick-ms 3000
 npm run replay:play -- --id ponke-crash-2026-12-11 --json
 ```
 
+Server and bots:
+
+```bash
+npm run dev:server                                      # ws://127.0.0.1:8787, GET /health
+npm run dev:server -- --port 8791 --tick-ms 300 --speed 6000
+npm run bots                                            # 8 headless players, crash scenario
+npm run bots -- --players 6 --scenario useless-pump-2026-09-03 --verbose
+```
+
 ## Layout
 
 ```
 apps/web/        Next.js frontend (not scaffolded yet)
-apps/server/     rooms, tick loop, fills, eliminations (not scaffolded yet)
-packages/core/   project constants, fill engine, scoring, storm logic (pure)
+apps/server/     WebSocket game server: rooms, tick loop, fills, cuts, headless bots
+packages/core/   project constants, fill engine, marking, standings, Replay playback (pure)
 packages/data/   Coingecko client, cache, normalizers, basket builder, Replay loader, scripts
+packages/protocol/  shared wire types + runtime validation (client <-> server)
 data/replays/    cached Replay scenarios: 2 real windows, JSON
-docs/            SPEC, PROGRESS, screenshots
+docs/            SPEC, PROTOCOL, PROGRESS, screenshots
 ```
 
 ## How Coingecko API is used
@@ -111,7 +124,8 @@ How the data layer behaves:
   paginated with `before_timestamp` to avoid a repeated candle, and committed under `data/replays/`
   with the fetch time, endpoint and attribution. Playback reads only that file. Pool liquidity is a
   current `reserve_in_usd` snapshot and is labelled as one — Coingecko does not serve historical
-  reserves.
+  reserves. The Replay game server therefore makes **no Coingecko call at runtime**: a room is
+  reproducible offline from the committed candles, and the API key never leaves the data scripts.
 - **Cache.** In-memory plus one JSON file per key under `.cache/coingecko` (gitignored). TTLs are
   per endpoint (prices 15 s, pools 60 s, token info and holders 5 min, networks 24 h). Identical
   concurrent requests are collapsed into one HTTP call.
@@ -225,6 +239,37 @@ rounds (38 price marks including the opening one). `reset()` and `seek(tick)` ar
 stores a `reserve_in_usd` snapshot taken at fetch time, held constant during playback, and labels it
 as a snapshot in the UI. Prices and volume are historical; liquidity is not. The UI must show both
 labels rather than implying the pool depth was the same in September.
+
+## Game server and protocol
+
+`apps/server` is a single Node process: WebSocket for the game, `GET /health` for monitoring,
+`GET /` for a banner. It never calls Coingecko — Replay prices come from the committed scenarios, so
+a demo works offline. The wire contract is shared through `packages/protocol` and documented in
+[`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+
+- **Hidden positions, structurally.** Portfolio marks, fill receipts and the viewer's own seat are
+  only ever addressed to that player's socket; broadcasts (`round_started`, `cut`, `game_over`)
+  cannot carry a book. At a cut only the eliminated players' positions are revealed. A full-game
+  test asserts that no broadcast mentions `positions`, `fills`, `cashUsd` or `portfolio`, and the
+  round-trip test over real sockets checks the same from a client's point of view.
+- **Round timer.** Round 1 opens at the window's first close; each tick advances one round at
+  `tickMs × speed` of market time. A round's deadline and the next cut round are public, so a client
+  can render the timer without guessing. With 5 s rounds at 480×, a 24-hour window is 38 rounds.
+- **Cuts from the core.** `packages/core`'s `rankStandings` / `resolveCut` rank on exit value (what
+  selling everything now would net, not the mid price) with a documented tie-break: PnL, equity,
+  join order, then player id. Cuts are spaced evenly and the last cut lands on the final round, so a
+  game always ends with one to three winners.
+- **Honest settlement.** A cut settles at the price players could trade at during that round, not
+  the next tick's price. Fills are stamped with the scenario time (`coingecko:replay`), and held
+  marks keep `holding`/`markAgeMs` so a gap in the real data is visible rather than papered over.
+- **Eliminated books are frozen.** A spectator's final equity stays exactly the mark that eliminated
+  them; it is not re-marked with later prices. The bot runner fails the run if that ever drifts.
+- **Reconnect.** `welcome` issues a per-connection `playerId` + `sessionToken`; a matching pair
+  reattaches a seat and closes the stale socket (code 4001), so one seat never has two writers.
+
+Run it with `npm run dev:server`, then `npm run bots` for a headless table. Bots use the same
+protocol as the browser and only see what a browser would see. See `apps/server/README.md` for the
+flags and the module layout.
 
 ## How Solana is used
 

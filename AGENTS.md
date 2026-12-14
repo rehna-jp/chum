@@ -21,21 +21,26 @@ Next.js + TypeScript + Tailwind (apps/web), Node + TypeScript + WebSocket (apps/
 ## Layout
 ```
 apps/web/        frontend
-apps/server/     rooms, tick loop, fills, eliminations
-packages/core/   fill engine, scoring, storm logic (pure, unit tested)
-packages/data/   Coingecko client, cache, basket builder
+apps/server/     rooms, tick loop, fills, eliminations, headless bots
+packages/core/   fill engine, scoring, standings/cuts, Replay playback (pure, unit tested)
+packages/data/   Coingecko client, cache, basket builder, Replay loader
+packages/protocol/  shared wire types + validation for client <-> server
 data/replays/    cached OHLCV scenarios (JSON)
-docs/            SPEC.md, PROGRESS.md, screenshots
+docs/            SPEC.md, PROTOCOL.md, PROGRESS.md, screenshots
 ```
 
 ## Commands
 - `npm install` — install workspace dependencies.
 - `npm run fetch:token` — Coingecko smoke test: one real Solana token end to end. Needs `COINGECKO_API_KEY` in `.env` (see `.env.example`). The key is never printed.
-- `npm test` — unit tests (`packages/data`: retry, cache, normalization).
-- `npm run typecheck` — TypeScript across all workspaces.
-- `npm run build` — compile `packages/*`.
+- `npm run basket` — build a basket from live data with every pass/fail reason.
+- `npm run replay:build` / `replay:play` — refetch or inspect the cached Replay scenarios.
+- `npm run dev:server` — build packages, then run the WebSocket game server (default `ws://127.0.0.1:8787`).
+- `npm run bots` — play a full headless game against a running server.
+- `npm test` — unit tests across `packages/*` plus room/socket invariants in `apps/server`.
+- `npm run typecheck` — build, then TypeScript across all workspaces.
+- `npm run build` — compile `packages/*` and `apps/server`, in dependency order.
 - `npm run lint` — currently an alias for typecheck; a real linter lands with the web app.
-- `npm run dev` — not wired yet; no app to serve until the game loop exists.
+- `npm run dev` — not wired yet; the web app is the remaining app.
 
 ## Build order
 1. Coingecko client with cache and rate-limit handling

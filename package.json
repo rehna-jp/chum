@@ -16,11 +16,13 @@
     "basket": "npm run build --workspace @chum/core && tsx packages/data/scripts/build-basket.ts",
     "replay:build": "npm run build --workspace @chum/core && tsx packages/data/scripts/build-replay.ts",
     "replay:play": "npm run build --workspace @chum/core && tsx packages/data/scripts/play-replay.ts",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run build && npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck",
     "test": "npm run test --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present",
-    "dev": "echo \"No dev servers yet. Build order step 1 is the Coingecko client: npm run fetch:token\" && exit 0"
+    "build": "npm run build --workspace @chum/core && npm run build --workspace @chum/data && npm run build --workspace @chum/protocol && npm run build --workspace @chum/server",
+    "dev:server": "npm run build && tsx apps/server/src/main.ts",
+    "bots": "npm run build && tsx apps/server/src/scripts/run-bots.ts",
+    "dev": "echo \"No web app yet. Replay room server: npm run dev:server, then headless players: npm run bots\" && exit 0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
