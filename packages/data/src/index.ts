@@ -28,6 +28,26 @@ export {
   type CandidateSource,
   type CandidateToken,
 } from "./basket.js";
+export {
+  REPLAY_DIR,
+  REPLAY_SCENARIOS,
+  REPLAY_SCHEMA_VERSION,
+  computeReplayStats,
+  createReplayPlayback,
+  listReplayScenarios,
+  loadReplayIndex,
+  loadReplayScenario,
+  loadReplayScenarioById,
+  parseReplayScenario,
+  type ParsedReplayScenario,
+  type ReplayIndex,
+  type ReplayIndexEntry,
+  type ReplayKind,
+  type ReplayLiquidity,
+  type ReplayScenarioDefinition,
+  type ReplayScenarioFile,
+  type ReplayStats,
+} from "./replay.js";
 export { DATA_SOURCE_COINGECKO, SOLANA_NETWORK_ID } from "./constants.js";
 export { loadEnvFile, REPO_ROOT, requireApiKey } from "./env.js";
 export {

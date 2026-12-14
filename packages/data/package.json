@@ -16,6 +16,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --test test/*.test.ts",
     "basket": "tsx scripts/build-basket.ts",
+    "replay:build": "tsx scripts/build-replay.ts",
+    "replay:play": "tsx scripts/play-replay.ts",
     "fetch:token": "tsx scripts/fetch-token.ts"
   },
   "dependencies": {

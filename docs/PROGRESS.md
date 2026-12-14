@@ -7,7 +7,7 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 - [x] Fill engine + unit tests
 - [x] Basket builder + reject reasons
 - [ ] Game loop + cuts
-- [ ] Replay mode (2 scenarios)
+- [ ] Replay mode (2 scenarios) — cached data + playback core done; room/UI integration pending
 - [ ] Post-game risk report
 - [ ] Wallet sign-in
 - [ ] Attribution in UI
@@ -27,6 +27,63 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 
 ## Log
 (newest first)
+
+### 2026-12-14 — Replay data + deterministic playback (build order step 5, data layer)
+
+Done:
+- Approved and fetched **two real Replay scenarios** from Coingecko pool minute OHLCV. Both files are
+  committed under `data/replays/` with fetch time, endpoint, attribution, window, token metadata,
+  computed stats and raw candles.
+  - **Crash — PONKE** (`5z3EqY…WmrRC`, pool `5uTwG3…eQ6zE`), 2026-12-11 20:00 → 2026-12-12 20:00 UTC.
+    1,169 candles (271 minutes had no swaps). Close −33.8%, peak-to-trough −39.4%.
+  - **Pump — USELESS** (`Dz9mQ9…Mbonk`, pool `Q2sPHPd…odSp`), 2026-09-03 09:49 → 2026-09-04 09:49 UTC.
+    1,438 candles (2 missing minutes). Close +87.6%, trough-to-peak +93.2%.
+- `packages/data/scripts/build-replay.ts` + `npm run replay:build`: paginates with `before_timestamp`
+  (oldest − 1) until the window start, de-dupes by timestamp, and refuses to write if there are fewer
+  than 30 candles, the first/last candle is more than 3h from a window edge, the base mint is not the
+  approved one, or the liquidity snapshot is missing. Writes `index.json` from every file present, so
+  `--only` cannot drop the other scenario from the manifest.
+- **Liquidity is labelled honestly.** Coingecko exposes only the current pool reserve, not the reserve
+  during a September/December window. Each file stores `reserve_in_usd` with its own fetch timestamp
+  and a note that it is a snapshot held constant during playback. Prices and volume are historical;
+  liquidity is not.
+- `packages/core/src/replay.ts`: pure `ReplayPlayback`. Tick N maps to
+  `firstCandle + N × tickMs × speed`; `at(tick)`, `advance()`, `current()`, `reset()`, `seek(tick)` and
+  `markAtTime(ms)` are deterministic — no clock, no RNG. Defaults are 5s per tick at 480× (40 minutes
+  of market time per tick), so these 24h windows are 37 rounds / 38 marks.
+- Price honesty in the playback: the served price is the close of the most recent candle at or before
+  the scenario time. Nothing is interpolated. Across a real gap the previous close is held,
+  `holding: true` and `markAgeMs` are returned, so the UI can say "last trade 4m ago".
+- `validateReplaySeries` fails closed on unsorted/duplicate timestamps, non-finite or non-positive
+  prices, `high < low`, negative volume, and bad candle width; `ReplayPlayback` rejects non-positive
+  tick/speed.
+- `packages/data/src/replay.ts`: `parseReplayScenario`, `loadReplayScenario(ById)`,
+  `listReplayScenarios`, `loadReplayIndex`, `createReplayPlayback` and `computeReplayStats`. Validation
+  checks schema version, source/endpoint/attribution, ISO window consistency, candle bounds and
+  ordering, stats/candle agreement, and preserves `liquidity.usd: null` rather than defaulting to zero.
+- `packages/data/scripts/play-replay.ts` + `npm run replay:play`: prints the accelerated marks (time,
+  price, mark age, holding, progress) or the same as JSON. Useful for checking a scenario before the UI
+  exists.
+- 15 new tests (9 core playback, 6 data loader/committed-file checks). Suite is now **74 core + 35
+  data = 109**, all passing. `npm run typecheck`, `npm run build`, `npm test` clean.
+- Updated `README.md` (commands, Replay section, Coingecko cache section) and rewrote
+  `data/replays/README.md` with the schema, file table and regeneration steps.
+
+Notes:
+- **PONKE would not pass the current basket filter**: Coingecko reports `mint_authority: "yes"` for it
+  (freeze revoked, top-10 51.2%). Replay is a historical single-token scenario, not a basket
+  admission, but the game loop must make that distinction explicit or the crash room would contradict
+  the safety panel. USELESS reports mint/freeze authority `"no"` and top-10 39.0%.
+- The approved PONKE window includes the aftermath of a +94.6% pump earlier on 11 December; that
+  context is in the file, but the window starts after the top so the scenario is a crash.
+- Gaps are real (no swaps), not missing requests. PONKE has 271 such minutes; playback holds the last
+  close and reports staleness instead of inventing candles.
+- Endpoint and parameters re-checked against the Docs MCP on 2026-12-14: `minute` supports
+  `aggregate=1`, `limit` up to 1000, `before_timestamp` pagination, and empty intervals are skipped
+  unless `include_empty_intervals=true`.
+
+Next: wire `ReplayPlayback` into `apps/server` — room state, per-tick marks into `markPortfolio`, cuts,
+then the web room UI. Decide how to present PONKE's active mint authority in the crash room.
 
 ### 2026-12-13 — Game logic: portfolios, exit marking, cuts (build order step 4, core half)
 

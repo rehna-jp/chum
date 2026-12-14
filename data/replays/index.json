@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "source": "coingecko",
+  "builtAt": "2026-12-14T02:44:33.693Z",
+  "attribution": "Data provided by CoinGecko",
+  "scenarios": [
+    {
+      "id": "ponke-crash-2026-12-11",
+      "label": "PONKE — post-pump crash",
+      "kind": "crash",
+      "symbol": "PONKE",
+      "mint": "5z3EqYQo9HiCEs3R84RCDMu2n7anpDMxRhdK8PSWmrRC",
+      "poolAddress": "5uTwG3y3F5cx4YkodgTjWEHDrX5HDKZ5bZZ72x8eQ6zE",
+      "window": {
+        "start": "2026-12-11T20:00:00.000Z",
+        "end": "2026-12-12T20:00:00.000Z"
+      },
+      "candleCount": 1169,
+      "changePct": -33.83211530622816,
+      "file": "ponke-crash-2026-12-11.json",
+      "fetchedAt": "2026-12-14T02:44:31.839Z"
+    },
+    {
+      "id": "useless-pump-2026-09-03",
+      "label": "USELESS — breakout pump",
+      "kind": "pump",
+      "symbol": "USELESS",
+      "mint": "Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk",
+      "poolAddress": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
+      "window": {
+        "start": "2026-09-03T09:49:00.000Z",
+        "end": "2026-09-04T09:49:00.000Z"
+      },
+      "candleCount": 1438,
+      "changePct": 87.55024856274918,
+      "file": "useless-pump-2026-09-03.json",
+      "fetchedAt": "2026-12-14T02:44:33.204Z"
+    }
+  ]
+}

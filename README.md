@@ -5,9 +5,10 @@ Paper-trading battle royale on long-tail Solana tokens. **Don't be the chum.**
 Built for the Coingecko Long Tail hackathon, **Trading & Financial Markets** track. Every price,
 fill and result comes from real Coingecko data. All money is paper.
 
-> Status: build order steps 1–3 are done — the Coingecko client (cache, rate limits, provenance),
-> the pure fill engine with unit tests, and the basket builder that rejects tokens with a visible
-> reason. The game server and frontend are next (see `docs/PROGRESS.md`).
+> Status: build order steps 1–4 plus the Replay data layer are done — the Coingecko client (cache,
+> rate limits, provenance), the pure fill engine with unit tests, the basket builder that rejects
+> tokens with a visible reason, portfolio marking/cuts, and two cached Replay scenarios with a
+> deterministic tick playback engine. The game server and frontend are next (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -29,7 +30,9 @@ never printed or included in logs, URLs or error messages.
 | `npm install` | Install all workspace dependencies |
 | `npm run fetch:token` | Coingecko smoke test against one real Solana token |
 | `npm run basket` | Build a basket from live data; prints every candidate and why it failed |
-| `npm test` | Unit tests: fill engine, basket checks, retry, cache, normalization |
+| `npm run replay:build` | Fetch the two approved Replay windows from Coingecko and cache them in `data/replays/` |
+| `npm run replay:play` | Print a cached scenario tick by tick at accelerated speed |
+| `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, Replay validation/playback, retry, cache, normalization |
 | `npm run typecheck` | TypeScript across all workspaces |
 | `npm run build` | Compile the packages |
 | `npm run dev` | Not wired yet — no app to serve until the game loop lands |
@@ -57,14 +60,24 @@ npm run basket -- --reject-unknown-honeypot     # strict: reject unknown honeypo
 npm run basket -- --format json                 # full report as JSON
 ```
 
+Useful flags for Replay:
+
+```bash
+npm run replay:build -- --only ponke-crash-2026-12-11   # one scenario
+npm run replay:build -- --fresh                         # bypass the HTTP cache
+npm run replay:play -- --id useless-pump-2026-09-03     # default 5s tick / 480×
+npm run replay:play -- --id ponke-crash-2026-12-11 --speed 960 --tick-ms 3000
+npm run replay:play -- --id ponke-crash-2026-12-11 --json
+```
+
 ## Layout
 
 ```
 apps/web/        Next.js frontend (not scaffolded yet)
 apps/server/     rooms, tick loop, fills, eliminations (not scaffolded yet)
 packages/core/   project constants, fill engine, scoring, storm logic (pure)
-packages/data/   Coingecko client, cache, normalizers, basket builder, scripts
-data/replays/    cached OHLCV scenarios (JSON)
+packages/data/   Coingecko client, cache, normalizers, basket builder, Replay loader, scripts
+data/replays/    cached Replay scenarios: 2 real windows, JSON
 docs/            SPEC, PROGRESS, screenshots
 ```
 
@@ -93,6 +106,12 @@ How the data layer behaves:
 - **Provenance on every call.** Each client method returns `{ data, provenance }`, where provenance
   carries the endpoint, the request URL, the original fetch time and whether the value came from
   cache. Cached data can therefore be labelled with its fetch date, as required.
+- **Replay cache.** The two Replay windows are fetched once with
+  `GET /onchain/networks/{network}/pools/{pool_address}/ohlcv/minute` (aggregate 1, currency usd),
+  paginated with `before_timestamp` to avoid a repeated candle, and committed under `data/replays/`
+  with the fetch time, endpoint and attribution. Playback reads only that file. Pool liquidity is a
+  current `reserve_in_usd` snapshot and is labelled as one — Coingecko does not serve historical
+  reserves.
 - **Cache.** In-memory plus one JSON file per key under `.cache/coingecko` (gitignored). TTLs are
   per endpoint (prices 15 s, pools 60 s, token info and holders 5 min, networks 24 h). Identical
   concurrent requests are collapsed into one HTTP call.
@@ -176,6 +195,36 @@ sell effectivePrice = mid × (1 − s/(R + s)) × (1 − fee)
 
 Example: buying $1,000 against a $100,000 pool at mid $1 → `R = 50,000`, impact `1,000/50,000 = 2%`,
 effective price `1.02306`, total cost `$1,023.06` ($20 impact + $3.06 fee).
+
+## Replay data and playback
+
+Replay is the primary demo path (spec 6.5): a real historical window, cached in the repo, played back
+at accelerated speed. The two scenarios were approved on 2026-12-14 and fetched from Coingecko the
+same day.
+
+| Scenario | Token / pool | Window (UTC) | Real minute candles | Move |
+| --- | --- | --- | --- | --- |
+| Crash | PONKE · `5uTwG3…eQ6zE` | 2026-12-11 20:00 → 2026-12-12 20:00 | 1,169 | −33.8% close-to-close; −39.4% peak-to-trough |
+| Pump | USELESS · `Q2sPHPd…odSp` | 2026-09-03 09:49 → 2026-09-04 09:49 | 1,438 | +87.6% close-to-close; +93.2% trough-to-peak |
+
+**Files.** `data/replays/<id>.json` holds the raw `[timestamp, open, high, low, close, volume]` rows
+plus `source`, `endpoint`, `fetchedAt`, network, pool, dex, base/quote metadata, the window, computed
+stats and notes. `index.json` is the manifest. Nothing in the file is generated, smoothed or edited by
+hand: `npm run replay:build` is the only writer, and it refuses a window with too few candles, an
+unexpected mint/pool, or no positive liquidity snapshot.
+
+**Playback.** `packages/core/src/replay.ts` is pure: no clock, no randomness, no network. Tick N maps
+to `start + N × tickMs × speed`, so the same tick always yields the same mark. The served price is the
+close of the most recent real candle at or before that moment. Between candles the last close is held
+and the tick reports `holding: true` plus the mark's age; prices are never interpolated. Defaults are
+5 seconds per tick and 480× (40 minutes of market time per tick), so each 24-hour window is 37
+rounds (38 price marks including the opening one). `reset()` and `seek(tick)` are deterministic;
+`npm run replay:play` prints the marks.
+
+**What is not historical.** Coingecko serves current pool reserves, not historical ones. The file
+stores a `reserve_in_usd` snapshot taken at fetch time, held constant during playback, and labels it
+as a snapshot in the UI. Prices and volume are historical; liquidity is not. The UI must show both
+labels rather than implying the pool depth was the same in September.
 
 ## How Solana is used
 

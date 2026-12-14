@@ -54,4 +54,15 @@ export {
   type WinnerOptions,
   type WinnerResult,
 } from "./standings.js";
+export {
+  DEFAULT_REPLAY_SPEED,
+  DEFAULT_REPLAY_TICK_MS,
+  ReplayPlayback,
+  validateReplaySeries,
+  type ReplayCandle,
+  type ReplayMark,
+  type ReplayPlaybackOptions,
+  type ReplaySeries,
+  type ReplayTick,
+} from "./replay.js";
 export { SeededRng, createRng, hashSeed } from "./rng.js";
