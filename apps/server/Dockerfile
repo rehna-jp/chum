@@ -10,6 +10,7 @@ COPY apps/server/package.json apps/server/
 RUN npm ci --workspaces --include-workspace-root
 
 FROM base AS builder
+COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
