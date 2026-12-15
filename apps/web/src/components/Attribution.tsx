@@ -1,8 +1,8 @@
 import { COINGECKO_ATTRIBUTION, COINGECKO_ATTRIBUTION_URL } from "@chum/core";
 
 /**
- * Required wherever Coingecko data appears. The label and URL come from the one
- * constant in packages/core so the attribution cannot drift between screens.
+ * Required wherever CoinGecko data appears. Label and URL come from the single
+ * constant in @chum/core so attribution stays uniform across every screen.
  */
 export function Attribution({ className = "" }: { className?: string }) {
   return (
@@ -10,9 +10,9 @@ export function Attribution({ className = "" }: { className?: string }) {
       href={COINGECKO_ATTRIBUTION_URL}
       target="_blank"
       rel="noreferrer"
-      className={`inline-flex items-center gap-1.5 text-[11px] font-medium text-muted transition-colors hover:text-ink ${className}`}
+      className={`inline-flex items-center gap-1.5 text-[11px] font-medium text-muted transition-colors hover:text-cyan ${className}`}
     >
-      <span className="size-1 rounded-full bg-[#8dc63f]" aria-hidden />
+      <span className="size-1.5 rounded-full bg-[#8dc63f]" aria-hidden />
       {COINGECKO_ATTRIBUTION}
     </a>
   );

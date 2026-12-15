@@ -81,12 +81,11 @@ export function RoomChart({
     };
   }, [marks]);
 
-  const activePoint =
-    hoverIndex !== null ? marks[hoverIndex] : marks[marks.length - 1];
+  const activePoint = hoverIndex !== null ? marks[hoverIndex] : marks[marks.length - 1];
   const changePct =
     geometry.first > 0 ? ((geometry.last - geometry.first) / geometry.first) * 100 : null;
   const rising = (changePct ?? 0) >= 0;
-  const stroke = rising ? "#1b5b47" : "#a0322b";
+  const stroke = rising ? "#10b981" : "#f43f5e";
 
   const indexByRound = useMemo(() => {
     const map = new Map<number, number>();
@@ -114,19 +113,22 @@ export function RoomChart({
   }, [marks]);
 
   return (
-    <section className="card p-5" aria-label={mode === "live" ? "Live TWAP price chart" : "Live replay price chart"}>
+    <section
+      className="card p-4 sm:p-5"
+      aria-label={mode === "live" ? "Live TWAP price chart" : "Replay price chart"}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="label">
+          <p className="label text-cyan">
             {mode === "live" ? "Observed live TWAP marks" : "Observed replay marks"}
           </p>
           <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
-            <span className="num text-xl font-bold">
+            <span className="num text-xl font-bold text-ink">
               {activePoint ? formatPrice(activePoint.priceUsd) : "Waiting for valid mark"}
             </span>
             {changePct !== null && (
               <span
-                className={`num rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                className={`num rounded px-2 py-0.5 text-[11px] font-bold ${
                   rising ? "bg-accent-soft text-accent" : "bg-danger-soft text-danger"
                 }`}
               >
@@ -143,8 +145,8 @@ export function RoomChart({
               </span>
             )}
             {activePoint?.storm.active && (
-              <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
-                Storm {activePoint.storm.liquidityMultiplier.toFixed(2)}× · triggered at{" "}
+              <span className="rounded bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
+                Storm {activePoint.storm.liquidityMultiplier.toFixed(2)}× ·{" "}
                 {(activePoint.storm.triggeredByVolatilityPct ?? 0).toFixed(1)}% 24h vol
               </span>
             )}
@@ -155,10 +157,10 @@ export function RoomChart({
 
       {currentMark && currentMark.priceUsd === null && (
         <div
-          className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+          className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs ${
             currentMark.twap?.reason === "warming_up" || currentMark.twap?.reason === "no_samples"
-              ? "border-warn/25 bg-warn-soft text-warn"
-              : "border-danger/25 bg-danger-soft text-danger"
+              ? "border-warn/30 bg-warn-soft text-warn"
+              : "border-danger/30 bg-danger-soft text-danger"
           }`}
         >
           {currentMark.twap?.message ?? "Current live mark unavailable; no synthetic point plotted."}
@@ -166,7 +168,7 @@ export function RoomChart({
       )}
 
       {marks.length === 0 ? (
-        <div className="mt-4 flex min-h-48 items-center justify-center rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 text-center text-xs text-muted">
+        <div className="mt-4 flex min-h-48 items-center justify-center rounded-lg border border-dashed border-line-strong bg-surface px-4 text-center text-xs text-muted">
           {currentMark?.twap && !currentMark.twap.available
             ? currentMark.twap.message ?? "Waiting for live CoinGecko TWAP observations."
             : "No marks observed yet."}
@@ -174,7 +176,7 @@ export function RoomChart({
       ) : (
         <div
           ref={wrapperRef}
-          className="relative mt-4 touch-none select-none"
+          className="relative mt-3 touch-none select-none rounded-lg border border-line bg-paper/70 p-2"
           onPointerMove={(event) => {
             const rect = wrapperRef.current?.getBoundingClientRect();
             if (!rect || rect.width === 0) return;
@@ -188,12 +190,12 @@ export function RoomChart({
             preserveAspectRatio="none"
             className="h-52 w-full sm:h-60"
             role="img"
-            aria-label={`${symbol} replay marks observed across ${marks.length} rounds`}
+            aria-label={`${symbol} marks observed across ${marks.length} ticks`}
           >
             <defs>
               <linearGradient id={`room-area-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={stroke} stopOpacity="0.16" />
-                <stop offset="100%" stopColor={stroke} stopOpacity="0.01" />
+                <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={stroke} stopOpacity="0.0" />
               </linearGradient>
             </defs>
 
@@ -204,7 +206,7 @@ export function RoomChart({
                 x2={WIDTH}
                 y1={TOP + (BOTTOM - TOP) * fraction}
                 y2={TOP + (BOTTOM - TOP) * fraction}
-                stroke="#e7e7e1"
+                stroke="#1d2636"
                 strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
@@ -221,8 +223,8 @@ export function RoomChart({
                   y={TOP}
                   width={single ? 6 : Math.max(2, endX - startX)}
                   height={BOTTOM - TOP}
-                  fill="#a0322b"
-                  fillOpacity={0.08}
+                  fill="#f43f5e"
+                  fillOpacity={0.12}
                 />
               );
             })}
@@ -237,8 +239,8 @@ export function RoomChart({
                   x2={geometry.x(index)}
                   y1={TOP}
                   y2={BOTTOM}
-                  stroke="#a0322b"
-                  strokeOpacity={0.3}
+                  stroke="#f43f5e"
+                  strokeOpacity={0.45}
                   strokeDasharray="3 3"
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
@@ -275,9 +277,9 @@ export function RoomChart({
                   cx={geometry.x(index)}
                   cy={geometry.y(point.priceUsd)}
                   r={4.5}
-                  fill={entry.fill.side === "buy" ? "#1b5b47" : "#a0322b"}
-                  stroke="#ffffff"
-                  strokeWidth={1.5}
+                  fill={entry.fill.side === "buy" ? "#10b981" : "#f43f5e"}
+                  stroke="#07090d"
+                  strokeWidth={1.75}
                   vectorEffect="non-scaling-stroke"
                 />
               );
@@ -290,7 +292,8 @@ export function RoomChart({
                   x2={geometry.x(hoverIndex)}
                   y1={TOP}
                   y2={BOTTOM}
-                  stroke="#8b8f88"
+                  stroke="#22d3ee"
+                  strokeOpacity={0.6}
                   strokeWidth={1}
                   strokeDasharray="3 3"
                   vectorEffect="non-scaling-stroke"
@@ -300,37 +303,37 @@ export function RoomChart({
                   cy={geometry.y((marks[hoverIndex] as RoomMarkPoint).priceUsd)}
                   r={4}
                   fill={stroke}
-                  stroke="#ffffff"
-                  strokeWidth={1.5}
+                  stroke="#07090d"
+                  strokeWidth={2}
                   vectorEffect="non-scaling-stroke"
                 />
               </>
             )}
           </svg>
 
-          <div className="pointer-events-none absolute right-0 top-0 text-[10px] text-muted">
-            <span className="num">{formatPrice(geometry.max)}</span>
+          <div className="pointer-events-none absolute right-3 top-2 text-[10px] text-muted">
+            <span className="num rounded bg-card/85 px-1.5 py-0.5">{formatPrice(geometry.max)}</span>
           </div>
-          <div className="pointer-events-none absolute bottom-7 right-0 text-[10px] text-muted">
-            <span className="num">{formatPrice(geometry.min)}</span>
+          <div className="pointer-events-none absolute bottom-8 right-3 text-[10px] text-muted">
+            <span className="num rounded bg-card/85 px-1.5 py-0.5">{formatPrice(geometry.min)}</span>
           </div>
         </div>
       )}
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[10px] text-muted">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[10px] text-subtle">
         <span>
           {mode === "live"
-            ? "Only valid TWAP marks observed so far are plotted. Dashed red lines mark cuts; dots mark your fills."
-            : "Only rounds played so far are shown. Dashed red lines mark cuts; red bands mark seeded volatility storms (liquidity reduced, prices unchanged); dots mark your fills."}
+            ? "Only valid TWAP marks observed so far are plotted. Dashed lines = cuts; dots = your fills."
+            : "Only rounds played so far are shown. Dashed lines = cuts; red bands = volatility storms; dots = your fills."}
         </span>
-        <span className="num">
+        <span className="num text-muted">
           {mode === "live"
-            ? `TWAP min liquidity ${
+            ? `TWAP min depth ${
                 currentMark && currentMark.liquidityUsd > 0
                   ? formatUsdCompact(currentMark.liquidityUsd)
                   : "unavailable"
               } · basket ${formatUsdCompact(liquidityUsd)}`
-            : `Liquidity snapshot ${formatUsdCompact(liquidityUsd)} (fetched ${formatDateTime(liquidityFetchedAt)})`}
+            : `Liquidity snapshot ${formatUsdCompact(liquidityUsd)} (${formatDateTime(liquidityFetchedAt)})`}
         </span>
       </div>
     </section>

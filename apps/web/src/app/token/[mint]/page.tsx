@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { MAX_POSITION_FRACTION_OF_LIQUIDITY } from "@chum/core";
 import { Attribution } from "@/components/Attribution";
 import { PriceChart } from "@/components/PriceChart";
 import { TradeTicket } from "@/components/TradeTicket";
@@ -29,9 +30,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { mint } = await params;
   const token = getTokenView(mint);
   return {
-    title: token ? `${token.symbol} — chart and fill preview` : "Token not found",
+    title: token ? `${token.symbol} — terminal & slippage preview` : "Token not found",
     description: token
-      ? `${token.name} (${token.symbol}) paper market view. CoinGecko prices, security checks and a fill preview with slippage.`
+      ? `${token.name} (${token.symbol}) paper market terminal. CoinGecko prices, safety checks, and constant-product slippage preview.`
       : "This token is not in the current market snapshot.",
   };
 }
@@ -39,19 +40,24 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 function ModeBadge({ token }: { token: TokenView }) {
   if (token.mode === "replay") {
     return (
-      <span className="rounded-full bg-warn-soft px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-warn">
+      <span className="rounded-md border border-warn/30 bg-warn-soft px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-warn">
         Replay scenario
       </span>
     );
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${
-        token.passed ? "bg-accent-soft text-accent" : "bg-danger-soft text-danger"
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
+        token.passed
+          ? "border-accent/30 bg-accent-soft text-accent"
+          : "border-danger/30 bg-danger-soft text-danger"
       }`}
     >
-      <span className={`size-1.5 rounded-full ${token.passed ? "bg-accent" : "bg-danger"}`} aria-hidden />
-      {token.passed ? "Passed filter" : "Rejected"}
+      <span
+        className={`size-1.5 rounded-full ${token.passed ? "bg-accent" : "bg-danger"}`}
+        aria-hidden
+      />
+      {token.passed ? "Screener pass" : "Screener fail"}
     </span>
   );
 }
@@ -59,7 +65,7 @@ function ModeBadge({ token }: { token: TokenView }) {
 function Fact({
   label,
   value,
-  tone = "",
+  tone = "text-ink",
   hint,
 }: {
   label: string;
@@ -68,10 +74,10 @@ function Fact({
   hint?: string;
 }) {
   return (
-    <div className="border-t border-line pt-2.5">
+    <div className="panel-inset p-3">
       <dt className="label">{label}</dt>
       <dd className={`num mt-1 text-sm font-semibold ${tone}`}>{value}</dd>
-      {hint && <p className="mt-0.5 text-[10px] leading-snug text-muted">{hint}</p>}
+      {hint && <p className="mt-0.5 text-[10px] leading-snug text-subtle">{hint}</p>}
     </div>
   );
 }
@@ -82,10 +88,10 @@ function Facts({ token }: { token: TokenView }) {
     return (
       <section className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="label">Scenario facts</p>
+          <p className="label text-cyan">Scenario telemetry</p>
           <span className="text-[10px] text-muted">Historical, not live</span>
         </div>
-        <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3">
+        <dl className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <Fact label="Window start" value={formatDateTime(scenario.windowStart)} />
           <Fact label="Window end" value={formatDateTime(scenario.windowEnd)} />
           <Fact label="Real candles" value={`${scenario.candleCount.toLocaleString("en-US")} × 1m`} />
@@ -115,7 +121,9 @@ function Facts({ token }: { token: TokenView }) {
           <Fact label="Pool" value={shortAddress(token.poolAddress, 6)} hint={token.dexId ?? "unknown dex"} />
         </dl>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-          <p className="text-[10px] text-muted">Candles fetched {formatDateTime(token.chart.fetchedAt)}</p>
+          <p className="num text-[10px] text-muted">
+            Candles fetched {formatDateTime(token.chart.fetchedAt)}
+          </p>
           <Attribution />
         </div>
       </section>
@@ -130,24 +138,24 @@ function Facts({ token }: { token: TokenView }) {
   return (
     <section className="card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="label">Token facts</p>
-        <span className="text-[10px] text-muted">CoinGecko token info, pools and top holders</span>
+        <p className="label text-cyan">On-chain &amp; CoinGecko checks</p>
+        <span className="text-[10px] text-muted">Token info, pools &amp; holders</span>
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3">
+      <dl className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         <Fact
-          label="Pool liquidity"
+          label="Pool depth (L)"
           value={formatUsdCompact(metrics.liquidityUsd)}
-          hint="Deepest pool reserve_in_usd, used as L"
+          hint="Deepest pool reserve_in_usd"
         />
-        <Fact label="Pool age" value={formatAge(metrics.poolAgeHours)} hint="Minimum 24h" />
+        <Fact label="Pool age" value={formatAge(metrics.poolAgeHours)} hint="Rule: ≥ 24h" />
         <Fact
           label="Top 10 holders"
           value={formatPctUnsigned(metrics.top10HolderPct)}
           hint={
             metrics.top10Source === "top_holders"
-              ? "From top_holders, pool/burn addresses removed"
+              ? "top_holders (excl. pool/burn)"
               : metrics.top10Source === "token_info"
-                ? "From token-info top_10 figure"
+                ? "token_info top_10"
                 : "Unavailable"
           }
         />
@@ -168,22 +176,28 @@ function Facts({ token }: { token: TokenView }) {
         <Fact
           label="Honeypot"
           value={honeypotLabel(metrics.isHoneypot)}
-          tone={metrics.isHoneypot === "yes" ? "text-danger" : metrics.isHoneypot === "no" ? "text-accent" : "text-warn"}
-          hint="Solana detection can be unavailable"
+          tone={
+            metrics.isHoneypot === "yes"
+              ? "text-danger"
+              : metrics.isHoneypot === "no"
+                ? "text-accent"
+                : "text-warn"
+          }
+          hint="Solana detection may be unknown"
         />
         <Fact
-          label="Suspicious reports"
+          label="Sus reports"
           value={metrics.suspiciousReports === null ? "not reported" : String(metrics.suspiciousReports)}
         />
         <Fact
           label="GT score"
           value={metrics.gtScore === null ? "unavailable" : metrics.gtScore.toFixed(1)}
-          hint="CoinGecko trust score, where returned"
+          hint="CoinGecko pool trust score"
         />
         <Fact label="Pool address" value={shortAddress(token.poolAddress, 6)} hint={token.dexId ?? "unknown dex"} />
         <Fact label="Price mark" value={token.price.label} hint={`Fetched ${formatDateTime(token.price.fetchedAt)}`} />
         <Fact
-          label="Data fetched"
+          label="Token info"
           value={formatDateTime(token.provenance?.tokenInfoFetchedAt ?? null)}
           hint={`Pools ${formatDateTime(token.provenance?.poolsFetchedAt ?? null)}`}
         />
@@ -209,114 +223,221 @@ export default async function TokenPage({ params }: PageProps) {
   if (!token) notFound();
 
   const tone = changeTone(token.price.changePct);
+  const maxTradeUsd =
+    token.liquidity.usd !== null ? token.liquidity.usd * MAX_POSITION_FRACTION_OF_LIQUIDITY : null;
 
   return (
-    <div className="space-y-6">
-      <Link href="/#basket" className="text-xs font-semibold text-muted transition-colors hover:text-ink">
-        ← Back to the basket
-      </Link>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/#basket" className="text-xs font-semibold text-muted transition-colors hover:text-cyan">
+          ← Back to Safety Screener
+        </Link>
+        <Attribution />
+      </div>
 
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <ModeBadge token={token} />
-            {token.scenario && (
-              <span className="rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-semibold capitalize text-muted">
-                {token.scenario.kind}
+      {/* Mirrorlane-style Ticker Bar */}
+      <header className="card p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <ModeBadge token={token} />
+              {token.scenario && (
+                <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
+                  {token.scenario.kind}
+                </span>
+              )}
+              <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] font-semibold text-muted">
+                {token.mode === "replay" ? "Cached 1m replay" : "Cached snapshot"}
               </span>
-            )}
-            <span className="rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">
-              {token.mode === "replay" ? "Historical data" : "Snapshot data"}
-            </span>
+            </div>
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+                {token.symbol} <span className="text-subtle">/ USD</span>
+              </h1>
+              <span className="text-sm text-muted">{token.name}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted">
+              <span className="num">mint {shortAddress(token.mint, 5)}</span>
+              <span aria-hidden>·</span>
+              <span className="num">pool {shortAddress(token.poolAddress, 5)}</span>
+              <span aria-hidden>·</span>
+              <span>{token.dexId ?? "unknown dex"}</span>
+            </div>
           </div>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-            {token.symbol} <span className="text-muted">/ USD</span>
-          </h1>
-          <p className="mt-1 text-sm text-muted">{token.name}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-            <span className="num">mint {shortAddress(token.mint, 5)}</span>
-            <span aria-hidden>·</span>
-            <span className="num">pool {shortAddress(token.poolAddress, 5)}</span>
-            <span aria-hidden>·</span>
-            <span>{token.dexId ?? "unknown dex"}</span>
-          </div>
-        </div>
 
-        <div className="shrink-0 sm:text-right">
-          <p className="num text-3xl font-bold tracking-tight">{formatPrice(token.price.usd)}</p>
-          <div className="mt-1 flex items-center gap-2 sm:justify-end">
-            <span
-              className={`num rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                tone === "up"
-                  ? "bg-accent-soft text-accent"
-                  : tone === "down"
-                    ? "bg-danger-soft text-danger"
-                    : "bg-paper text-muted"
-              }`}
-            >
-              {formatPct(token.price.changePct)}
-            </span>
-            <span className="text-[11px] text-muted">{token.price.changeLabel}</span>
+          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
+            <div>
+              <p className="label">Mark price</p>
+              <p className="num mt-0.5 text-xl font-bold text-ink">{formatPrice(token.price.usd)}</p>
+              <p className="num text-[10px] text-subtle">{formatDateTime(token.price.fetchedAt)}</p>
+            </div>
+            <div>
+              <p className="label">{token.price.changeLabel}</p>
+              <p
+                className={`num mt-0.5 text-base font-bold ${
+                  tone === "up" ? "text-accent" : tone === "down" ? "text-danger" : "text-muted"
+                }`}
+              >
+                {formatPct(token.price.changePct)}
+              </p>
+            </div>
+            <div>
+              <p className="label">Pool depth</p>
+              <p className="num mt-0.5 text-base font-bold text-ink">
+                {formatUsdCompact(token.liquidity.usd)}
+              </p>
+            </div>
+            <div>
+              <p className="label">5% max trade</p>
+              <p className="num mt-0.5 text-base font-bold text-cyan">
+                {formatUsdCompact(maxTradeUsd)}
+              </p>
+            </div>
+            {token.mode === "replay" && token.scenario ? (
+              <Link
+                href={`/play?scenario=${encodeURIComponent(token.scenario.id)}`}
+                className="btn-primary col-span-2 sm:col-span-1"
+              >
+                Play in Arena →
+              </Link>
+            ) : token.passed ? (
+              <Link href="/play" className="btn-primary col-span-2 sm:col-span-1">
+                Play Live / Replay →
+              </Link>
+            ) : null}
           </div>
-          <p className="mt-1 text-[10px] text-muted">
-            {token.price.label} · fetched {formatDateTime(token.price.fetchedAt)}
-          </p>
         </div>
       </header>
 
       {token.mode === "replay" && token.scenario && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-warn/25 bg-warn-soft px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-xs font-bold text-warn">{token.scenario.label}</p>
-            <p className="mt-1 text-xs leading-relaxed text-warn">
-              {token.scenario.summary} This is a historical replay, not a basket admission: the Live
-              safety filter does not apply to a past window. Liquidity is a current snapshot.
-            </p>
-          </div>
-          <Link
-            href={`/play?scenario=${encodeURIComponent(token.scenario.id)}`}
-            className="btn-primary shrink-0 text-xs"
-          >
-            Play in room →
-          </Link>
+        <div className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-xs leading-relaxed text-warn">
+          <span className="font-bold">{token.scenario.label}: </span>
+          {token.scenario.summary} Replay uses historical candles and a current liquidity snapshot — it
+          is not a live safety-basket admission.
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-        <section className="card p-5" aria-label="Price chart">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="label">Price chart</p>
-              <p className="mt-0.5 text-sm font-semibold">{token.chart.label}</p>
+      {/* Split Terminal Grid */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+        <div className="space-y-5">
+          <section className="card p-5" aria-label="Price chart">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="label text-cyan">Price &amp; volume</p>
+                <p className="mt-0.5 text-sm font-semibold text-ink">{token.chart.label}</p>
+              </div>
+              <Attribution />
             </div>
-            <Attribution />
-          </div>
 
-          <div className="mt-4">
-            <PriceChart
-              candles={token.chart.candles}
-              timeframe={token.chart.timeframe}
-              symbol={token.symbol}
-              error={token.chart.error ?? token.dataErrors[0] ?? null}
-            />
-          </div>
+            <div className="mt-4">
+              <PriceChart
+                candles={token.chart.candles}
+                timeframe={token.chart.timeframe}
+                symbol={token.symbol}
+                error={token.chart.error ?? token.dataErrors[0] ?? null}
+              />
+            </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-            <p className="text-[10px] text-muted">
-              {token.mode === "replay"
-                ? "Minute closes from the cached replay file. No price is interpolated; gaps hold the previous close."
-                : "Hourly closes from CoinGecko pool OHLCV. No candle is generated or smoothed."}
-            </p>
-            <p className="num text-[10px] text-muted">fetched {formatDateTime(token.chart.fetchedAt)}</p>
-          </div>
-          {token.chart.endpoint && (
-            <p className="mt-1 truncate text-[10px] text-muted" title={token.chart.endpoint}>
-              {token.chart.endpoint}
-            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              <p className="text-[10px] text-muted">
+                {token.mode === "replay"
+                  ? "Minute closes from cached CoinGecko candles. Missing minutes hold the prior close."
+                  : "Hourly closes from CoinGecko pool OHLCV. No synthetic candles."}
+              </p>
+              <p className="num text-[10px] text-muted">
+                fetched {formatDateTime(token.chart.fetchedAt)}
+              </p>
+            </div>
+            {token.chart.endpoint && (
+              <p className="num mt-1 truncate text-[10px] text-subtle" title={token.chart.endpoint}>
+                {token.chart.endpoint}
+              </p>
+            )}
+          </section>
+
+          {token.dataErrors.length > 0 && (
+            <section className="card border-warn/30 bg-warn-soft p-4" role="alert">
+              <p className="text-xs font-bold text-warn">Data notices</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-warn">
+                {token.dataErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            </section>
           )}
-        </section>
 
-        <aside className="lg:sticky lg:top-20">
+          <Facts token={token} />
+
+          <div className="grid gap-5 md:grid-cols-2">
+            {token.failures.length > 0 && (
+              <section className="card border-danger/30 p-5" aria-label="Why this token failed">
+                <p className="label text-danger">Why this candidate failed</p>
+                <ul className="mt-2.5 space-y-2.5">
+                  {token.failures.map((failure) => (
+                    <li key={`${failure.code}-${failure.message}`} className="text-xs leading-relaxed">
+                      <span className="mr-1.5 font-bold text-danger" aria-hidden>
+                        ✗
+                      </span>
+                      <span className="font-semibold text-ink">{failure.message}</span>
+                      <span className="num mt-0.5 block text-[10px] text-muted">
+                        {failure.code} · actual {String(failure.actual ?? "unknown")} · limit{" "}
+                        {String(failure.limit ?? "—")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {token.warnings.length > 0 && (
+              <section className="card border-warn/30 p-5" aria-label="Warnings">
+                <p className="label text-warn">Warnings</p>
+                <ul className="mt-2 space-y-1.5">
+                  {token.warnings.map((warning) => (
+                    <li
+                      key={`${warning.code}-${warning.message}`}
+                      className="text-xs leading-relaxed text-warn"
+                    >
+                      <span className="mr-1.5" aria-hidden>
+                        ⚠
+                      </span>
+                      {warning.message}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {token.failures.length === 0 && token.mode === "market" && (
+              <section className="card border-accent/30 p-5">
+                <p className="label text-accent">All safety checks passed</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  Liquidity, pool age, mint/freeze revocation, holder distribution, and honeypot
+                  status all passed at snapshot time. Passing the filter does not eliminate market or
+                  slippage risk.
+                </p>
+              </section>
+            )}
+
+            <section className="card p-5" aria-label="Assumptions and disclosures">
+              <p className="label">Assumptions &amp; provenance</p>
+              <ul className="mt-2 space-y-2 text-[11px] leading-relaxed text-muted">
+                {token.disclosures.map((disclosure) => (
+                  <li key={disclosure} className="flex gap-2">
+                    <span className="mt-1.5 size-1 shrink-0 rounded-full bg-subtle" aria-hidden />
+                    <span>{disclosure}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                <p className="text-[10px] text-subtle">Paper money only.</p>
+                <Attribution />
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <aside className="lg:sticky lg:top-18">
           <TradeTicket
             mint={token.mint}
             symbol={token.symbol}
@@ -330,90 +451,7 @@ export default async function TokenPage({ params }: PageProps) {
             liquidityNote={token.liquidity.note}
           />
         </aside>
-
-        <div className="space-y-6 lg:col-span-2">
-          {token.dataErrors.length > 0 && (
-            <section className="card border-warn/30 bg-warn-soft p-4" role="alert">
-              <p className="text-xs font-bold text-warn">Data notes</p>
-              <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-warn">
-                {token.dataErrors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <div className="grid gap-6 md:grid-cols-2">
-            <Facts token={token} />
-
-            <div className="space-y-6">
-              {token.failures.length > 0 && (
-                <section className="card p-5" aria-label="Why this token failed">
-                  <p className="label text-danger">Why this candidate failed</p>
-                  <ul className="mt-2 space-y-2">
-                    {token.failures.map((failure) => (
-                      <li key={`${failure.code}-${failure.message}`} className="text-xs leading-relaxed">
-                        <span className="mr-1.5 font-bold text-danger" aria-hidden>✗</span>
-                        <span className="font-semibold">{failure.message}</span>
-                        <span className="mt-0.5 block text-[11px] text-muted">
-                          Check {failure.code} · actual {String(failure.actual ?? "unknown")} · limit{" "}
-                          {String(failure.limit ?? "—")}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {token.warnings.length > 0 && (
-                <section className="card p-5" aria-label="Warnings">
-                  <p className="label text-warn">Warnings</p>
-                  <ul className="mt-2 space-y-1.5">
-                    {token.warnings.map((warning) => (
-                      <li key={`${warning.code}-${warning.message}`} className="text-xs leading-relaxed text-warn">
-                        <span className="mr-1.5" aria-hidden>⚠</span>
-                        {warning.message}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {token.failures.length === 0 && token.mode === "market" && (
-                <section className="card p-5">
-                  <p className="label text-accent">Every check passed</p>
-                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                    Liquidity, pool age, mint and freeze authority, holder concentration and the
-                    honeypot flag all passed at the snapshot time. Admission is not a recommendation:
-                    the fill model still charges slippage and a fee on every trade.
-                  </p>
-                </section>
-              )}
-
-              <section className="card p-5" aria-label="Assumptions and disclosures">
-                <p className="label">Assumptions and disclosures</p>
-                <ul className="mt-2 space-y-2 text-[11px] leading-relaxed text-muted">
-                  {token.disclosures.map((disclosure) => (
-                    <li key={disclosure} className="flex gap-2">
-                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-[#b9bdb5]" aria-hidden />
-                      <span>{disclosure}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                  <p className="text-[10px] text-muted">Paper money only. No real funds are at risk.</p>
-                  <Attribution />
-                </div>
-              </section>
-            </div>
-          </div>
-        </div>
       </div>
-
-      <p className="text-[11px] text-muted">
-        Prices shown in USD. Liquidity at {formatUsdCompact(token.liquidity.usd)}, fetched{" "}
-        {formatDateTime(token.liquidity.fetchedAt)}. Mid price {formatPrice(token.price.usd)}.
-      </p>
     </div>
   );
 }

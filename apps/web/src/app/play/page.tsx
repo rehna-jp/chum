@@ -5,8 +5,8 @@ import { PlayArena } from "@/components/room/PlayArena";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Replay room",
-  description: `Play a multiplayer paper-trading battle royale room in ${PROJECT_NAME}.`,
+  title: "Play Arena",
+  description: `Multiplayer paper-trading battle royale in ${PROJECT_NAME}.`,
 };
 
 interface PlayPageProps {

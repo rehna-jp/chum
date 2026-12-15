@@ -39,10 +39,6 @@ interface RoomTradeTicketProps {
 
 const PRESETS = [100, 500, 1_000, 2_500];
 
-/**
- * Largest notional sizeUsd a buy can request so that `totalUsd <= cashUsd`
- * under constant-product impact + fee, capped by 5% of pool liquidity.
- */
 function maxAffordableBuyNotional(
   cashUsd: number,
   liquidityUsd: number,
@@ -51,7 +47,6 @@ function maxAffordableBuyNotional(
   const cap = liquidityUsd * MAX_POSITION_FRACTION_OF_LIQUIDITY;
   if (cashUsd <= 0 || liquidityUsd <= 0) return 0;
   const reserve = liquidityUsd / 2;
-  // Solve s * (1 + s / R) * (1 + fee) = cashUsd -> s^2 + R*s - R*(cash/(1+fee)) = 0
   const preFeeBudget = cashUsd / (1 + feeRate);
   const discriminant = reserve * reserve + 4 * reserve * preFeeBudget;
   const rawMax = (-reserve + Math.sqrt(discriminant)) / 2;
@@ -64,7 +59,7 @@ function Row({
   value,
   hint,
   emphasis = false,
-  tone = "",
+  tone = "text-ink",
 }: {
   label: string;
   value: string;
@@ -75,9 +70,7 @@ function Row({
   return (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
       <dt className="text-xs text-muted">{label}</dt>
-      <dd
-        className={`num text-right text-xs ${emphasis ? "text-sm font-bold" : "font-medium"} ${tone}`}
-      >
+      <dd className={`num text-right text-xs ${emphasis ? "text-sm font-bold" : "font-medium"} ${tone}`}>
         {value}
         {hint && <span className="ml-1 font-sans text-[10px] font-normal text-muted">{hint}</span>}
       </dd>
@@ -128,7 +121,17 @@ export function RoomTradeTicket({
       source: mark.source,
       timestamp: mark.scenarioTime,
     });
-  }, [markAvailable, trimmed, side, sizeUsd, mark.priceUsd, mark.liquidityUsd, feeRate, mark.source, mark.scenarioTime]);
+  }, [
+    markAvailable,
+    trimmed,
+    side,
+    sizeUsd,
+    mark.priceUsd,
+    mark.liquidityUsd,
+    feeRate,
+    mark.source,
+    mark.scenarioTime,
+  ]);
 
   const balanceBlock = useMemo(() => {
     if (!preview?.ok) return null;
@@ -147,6 +150,8 @@ export function RoomTradeTicket({
   }, [preview, side, cashUsd, openPosition, token.symbol]);
 
   const canSubmit = alive && !orderPending && Boolean(preview?.ok) && balanceBlock === null;
+  const capProgressPct =
+    preview?.ok && capUsd > 0 ? Math.min(100, (preview.receipt.sizeUsd / capUsd) * 100) : 0;
 
   function submit(): void {
     if (!canSubmit || !preview?.ok) return;
@@ -156,28 +161,36 @@ export function RoomTradeTicket({
 
   return (
     <div className="space-y-4">
-      <section className="card overflow-hidden" aria-label="Room trade ticket">
-        <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
+      <section className="card overflow-hidden" aria-label="Room order execution">
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3.5 sm:px-5">
           <div>
-            <p className="label">Room trade ticket · round {round}</p>
-            <h2 className="mt-0.5 text-lg font-bold tracking-tight">{token.symbol} / USD</h2>
+            <p className="label text-cyan">Order ticket · round {round}</p>
+            <h2 className="mt-0.5 text-base font-bold tracking-tight text-ink">
+              {token.symbol} / USD
+            </h2>
           </div>
-          <span className="rounded-full border border-line bg-[#fafaf7] px-2.5 py-1 text-[10px] font-bold uppercase text-muted">
-            {alive ? "LIVE FILL" : "SPECTATOR"}
+          <span
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+              alive
+                ? "border-accent/30 bg-accent-soft text-accent"
+                : "border-danger/30 bg-danger-soft text-danger"
+            }`}
+          >
+            {alive ? "Active seat" : "Spectator"}
           </span>
         </div>
 
         {!alive ? (
-          <div className="p-5">
-            <div className="rounded-xl border border-danger/25 bg-danger-soft px-4 py-3 text-xs leading-relaxed text-danger">
+          <div className="p-4 sm:p-5">
+            <div className="rounded-lg border border-danger/30 bg-danger-soft px-4 py-3 text-xs leading-relaxed text-danger">
               You were eliminated and your book is frozen at your cut mark. Trading is locked for
-              the rest of this game.
+              the rest of this match.
             </div>
           </div>
         ) : (
-          <div className="space-y-4 px-5 py-4">
+          <div className="space-y-4 px-4 py-4 sm:px-5">
             <div
-              className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-[#fafaf7] p-1"
+              className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-surface p-1"
               role="group"
               aria-label="Order side"
             >
@@ -190,10 +203,10 @@ export function RoomTradeTicket({
                     setSide(entry);
                     onClearOrderError();
                   }}
-                  className={`rounded-lg px-3 py-2 text-sm font-bold capitalize transition-colors ${
+                  className={`rounded-md px-3 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
                     side === entry
                       ? entry === "buy"
-                        ? "bg-accent text-white"
+                        ? "bg-accent text-[#05080d]"
                         : "bg-danger text-white"
                       : "text-muted hover:text-ink"
                   }`}
@@ -206,16 +219,16 @@ export function RoomTradeTicket({
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="room-trade-size" className="label">
-                  Size (paper USD at mid)
+                  Size (paper USD)
                 </label>
                 <span className="num text-[11px] text-muted">
                   {side === "buy"
-                    ? `Cash: ${formatUsd(cashUsd)}`
-                    : `Held: ${formatUnits(openPosition?.units ?? 0)} ${token.symbol}`}
+                    ? `Cash ${formatUsd(cashUsd)}`
+                    : `Held ${formatUnits(openPosition?.units ?? 0)} ${token.symbol}`}
                 </span>
               </div>
 
-              <div className="mt-1.5 flex items-center rounded-xl border border-line bg-white px-3 focus-within:border-accent">
+              <div className="mt-1.5 flex items-center rounded-lg border border-line-strong bg-surface px-3 focus-within:border-cyan">
                 <span className="text-sm text-muted">$</span>
                 <input
                   id="room-trade-size"
@@ -225,7 +238,7 @@ export function RoomTradeTicket({
                     setAmount(event.target.value);
                     onClearOrderError();
                   }}
-                  className="num w-full bg-transparent px-2 py-2.5 text-right text-lg font-semibold outline-none"
+                  className="num w-full bg-transparent px-2 py-2.5 text-right text-lg font-semibold text-ink outline-none"
                   placeholder="1000"
                 />
               </div>
@@ -239,7 +252,7 @@ export function RoomTradeTicket({
                       setAmount(String(preset));
                       onClearOrderError();
                     }}
-                    className="rounded-lg border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-[#c9c9c4] hover:text-ink"
+                    className="rounded-md border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-cyan/50 hover:text-ink"
                   >
                     ${preset.toLocaleString("en-US")}
                   </button>
@@ -253,21 +266,23 @@ export function RoomTradeTicket({
                       setAmount(maxBuy > 0 ? maxBuy.toFixed(2) : "0");
                       onClearOrderError();
                     }}
-                    className="rounded-lg border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-[#c9c9c4] hover:text-ink disabled:opacity-40"
+                    className="rounded-md border border-cyan/30 bg-cyan-soft px-2.5 py-1 text-[11px] font-semibold text-cyan transition-colors hover:bg-cyan/20"
                   >
                     Max buy
                   </button>
                 ) : (
                   <button
                     type="button"
-                    disabled={!markAvailable || !openPosition || openPosition.units <= 0 || mark.priceUsd === null}
+                    disabled={
+                      !markAvailable || !openPosition || openPosition.units <= 0 || mark.priceUsd === null
+                    }
                     onClick={() => {
                       if (!openPosition || mark.priceUsd === null) return;
                       const sellNotional = Math.min(openPosition.units * mark.priceUsd, capUsd);
                       setAmount(String(sellNotional));
                       onClearOrderError();
                     }}
-                    className="rounded-lg border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-[#c9c9c4] hover:text-ink disabled:opacity-40"
+                    className="rounded-md border border-cyan/30 bg-cyan-soft px-2.5 py-1 text-[11px] font-semibold text-cyan transition-colors hover:bg-cyan/20 disabled:opacity-40"
                   >
                     {openPosition && openPosition.midValueUsd > capUsd ? "Max cap sell" : "Sell all"}
                   </button>
@@ -275,37 +290,32 @@ export function RoomTradeTicket({
               </div>
             </div>
 
-            <div className="rounded-xl border border-line bg-[#fafaf7] px-3.5 py-3">
-              <div className="mb-1.5 flex items-center justify-between">
+            <div className="panel-inset px-3.5 py-3">
+              <div className="mb-2 flex items-center justify-between">
                 <p className="label">Fill preview</p>
                 <span className="text-[10px] text-muted">before confirming</span>
               </div>
 
               {mark.storm.active && (
-                <div className="mb-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] leading-relaxed text-danger">
-                  <span className="font-bold">Volatility storm.</span> Effective pool liquidity is{" "}
+                <div className="mb-2.5 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[11px] leading-relaxed text-danger">
+                  <span className="font-bold">Volatility storm.</span> Effective pool depth is{" "}
                   <span className="num font-bold">
                     {mark.storm.liquidityMultiplier.toFixed(2)}×
                   </span>{" "}
-                  the {formatUsdCompact(mark.baseLiquidityUsd)} snapshot (
-                  {formatUsdCompact(mark.liquidityUsd)}), so slippage is higher until round{" "}
-                  {mark.storm.endsAtRound}. Triggered at{" "}
-                  <span className="num font-bold">
-                    {(mark.storm.triggeredByVolatilityPct ?? 0).toFixed(1)}%
-                  </span>{" "}
-                  24h realized volatility from Coingecko OHLCV. Prices are unchanged.
+                  ({formatUsdCompact(mark.liquidityUsd)} vs {formatUsdCompact(mark.baseLiquidityUsd)})
+                  until round {mark.storm.endsAtRound}. Slippage is elevated; prices unchanged.
                 </div>
               )}
 
               {!markAvailable ? (
                 <div
-                  className={`rounded-lg px-3 py-2.5 text-xs leading-relaxed ${
+                  className={`rounded-lg border px-3 py-2.5 text-xs leading-relaxed ${
                     mark.twap?.reason === "warming_up" || mark.twap?.reason === "no_samples"
-                      ? "bg-warn-soft text-warn"
-                      : "bg-danger-soft text-danger"
+                      ? "border-warn/30 bg-warn-soft text-warn"
+                      : "border-danger/30 bg-danger-soft text-danger"
                   }`}
                 >
-                  <p className="font-semibold">
+                  <p className="font-bold">
                     {mark.twap?.reason === "warming_up" || mark.twap?.reason === "no_samples"
                       ? "Live TWAP warming up"
                       : "Mark unavailable — orders paused"}
@@ -316,14 +326,14 @@ export function RoomTradeTicket({
                   </p>
                 </div>
               ) : trimmed === "" ? (
-                <p className="rounded-lg border border-dashed border-line bg-white px-3 py-2.5 text-xs text-muted">
+                <p className="rounded-lg border border-dashed border-line-strong bg-card px-3 py-2.5 text-xs text-muted">
                   Enter a paper USD amount above $0 to preview impact and fee.
                 </p>
               ) : null}
 
               {preview && !preview.ok && (
-                <div className="rounded-lg bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger">
-                  <p className="font-semibold">
+                <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger">
+                  <p className="font-bold">
                     Order refused: {preview.rejection.code.replaceAll("_", " ")}
                   </p>
                   <p className="mt-0.5">{preview.rejection.message}</p>
@@ -331,52 +341,78 @@ export function RoomTradeTicket({
               )}
 
               {preview?.ok && (
-                <dl className="divide-y divide-line/70">
-                  <Row label="Mid price" value={formatPrice(preview.receipt.midPrice)} />
-                  <Row
-                    label="Effective price"
-                    value={formatPrice(preview.receipt.effectivePrice)}
-                    emphasis
-                  />
-                  <Row
-                    label="Slippage"
-                    value={formatPctUnsigned(preview.receipt.slippagePct, 2)}
-                    hint={`(${formatUsd(preview.receipt.slippageUsd)})`}
-                  />
-                  <Row
-                    label={`Fee (${(preview.receipt.feeRate * 100).toFixed(2)}%)`}
-                    value={formatUsd(preview.receipt.feeUsd)}
-                  />
-                  <Row
-                    label="Pool liquidity"
-                    value={formatUsdCompact(preview.receipt.liquidityUsd)}
-                    {...(mark.storm.active
-                      ? { hint: `${mark.storm.liquidityMultiplier.toFixed(2)}× storm` }
-                      : {})}
-                  />
-                  <Row
-                    label="Position cap"
-                    value={formatUsdCompact(preview.receipt.positionCapUsd)}
-                    hint="5%"
-                  />
-                  <Row label="Units" value={formatUnits(preview.receipt.units)} />
-                  <Row
-                    label={side === "buy" ? "You pay" : "You receive"}
-                    value={formatUsd(preview.receipt.totalUsd)}
-                    emphasis
-                  />
-                </dl>
+                <>
+                  <div className="mb-2.5 space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-muted">Order vs 5% pool cap</span>
+                      <span
+                        className={`num font-bold ${
+                          preview.receipt.slippagePct >= 5
+                            ? "text-danger"
+                            : preview.receipt.slippagePct >= 1.5
+                              ? "text-warn"
+                              : "text-accent"
+                        }`}
+                      >
+                        {formatPctUnsigned(preview.receipt.slippagePct, 2)} impact
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-card">
+                      <div
+                        className={`h-full transition-all ${
+                          preview.receipt.slippagePct >= 5
+                            ? "bg-danger"
+                            : preview.receipt.slippagePct >= 1.5
+                              ? "bg-warn"
+                              : "bg-accent"
+                        }`}
+                        style={{ width: `${Math.round(capProgressPct)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <dl className="divide-y divide-line">
+                    <Row label="Mid price" value={formatPrice(preview.receipt.midPrice)} />
+                    <Row
+                      label="Effective price"
+                      value={formatPrice(preview.receipt.effectivePrice)}
+                      emphasis
+                    />
+                    <Row
+                      label="Slippage"
+                      value={formatPctUnsigned(preview.receipt.slippagePct, 2)}
+                      hint={`(${formatUsd(preview.receipt.slippageUsd)})`}
+                    />
+                    <Row
+                      label={`Fee (${(preview.receipt.feeRate * 100).toFixed(2)}%)`}
+                      value={formatUsd(preview.receipt.feeUsd)}
+                    />
+                    <Row
+                      label="Pool depth"
+                      value={formatUsdCompact(preview.receipt.liquidityUsd)}
+                      {...(mark.storm.active
+                        ? { hint: `${mark.storm.liquidityMultiplier.toFixed(2)}× storm` }
+                        : {})}
+                    />
+                    <Row label="Units" value={formatUnits(preview.receipt.units)} />
+                    <Row
+                      label={side === "buy" ? "You pay" : "You receive"}
+                      value={formatUsd(preview.receipt.totalUsd)}
+                      emphasis
+                    />
+                  </dl>
+                </>
               )}
 
               {balanceBlock && (
-                <p className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+                <p className="mt-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
                   {balanceBlock}
                 </p>
               )}
             </div>
 
             {orderError && (
-              <div className="rounded-xl border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
+              <div className="rounded-lg border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
                 <p className="font-bold">Server rejected order ({orderError.code})</p>
                 <p className="mt-0.5">{orderError.message}</p>
               </div>
@@ -386,8 +422,8 @@ export function RoomTradeTicket({
               type="button"
               className={
                 side === "buy"
-                  ? "btn-primary w-full"
-                  : "btn w-full bg-danger text-white hover:bg-[#86271f] disabled:bg-[#c9c9c4]"
+                  ? "btn w-full bg-accent py-2.5 text-[#05080d] hover:bg-[#34d399]"
+                  : "btn w-full bg-danger py-2.5 text-white hover:bg-[#fb7185]"
               }
               disabled={!canSubmit}
               onClick={submit}
@@ -395,11 +431,11 @@ export function RoomTradeTicket({
               {orderPending
                 ? "Submitting order…"
                 : side === "buy"
-                  ? `Confirm paper buy`
-                  : `Confirm paper sell`}
+                  ? "Confirm paper buy"
+                  : "Confirm paper sell"}
             </button>
 
-            <div className="flex items-center justify-between border-t border-line pt-3 text-[10px] text-muted">
+            <div className="flex items-center justify-between border-t border-line pt-3 text-[10px] text-subtle">
               <span>Paper money only.</span>
               <Attribution />
             </div>
@@ -409,10 +445,10 @@ export function RoomTradeTicket({
 
       {showReceipt && lastReceipt && (
         <section className="card overflow-hidden border-accent/40" aria-label="Latest fill receipt">
-          <div className="flex items-center justify-between gap-2 border-b border-line bg-accent-soft/50 px-5 py-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-accent-soft/50 px-4 py-3 sm:px-5">
             <div>
               <p className="label text-accent">Fill receipt · round {lastReceipt.round}</p>
-              <p className="text-sm font-bold">
+              <p className="text-sm font-bold text-ink">
                 {lastReceipt.fill.side === "buy" ? "Bought" : "Sold"}{" "}
                 {formatUnits(lastReceipt.fill.units)} {token.symbol}
               </p>
@@ -425,8 +461,8 @@ export function RoomTradeTicket({
               Hide
             </button>
           </div>
-          <div className="px-5 py-3">
-            <dl className="divide-y divide-line/70">
+          <div className="px-4 py-3 sm:px-5">
+            <dl className="divide-y divide-line">
               <Row label="Mid price" value={formatPrice(lastReceipt.fill.midPrice)} />
               <Row
                 label="Effective price"
@@ -452,7 +488,7 @@ export function RoomTradeTicket({
                 />
               )}
               <Row label="Cash after" value={formatUsd(lastReceipt.fill.cashAfterUsd)} />
-              <Row label="Pool liquidity" value={formatUsdCompact(lastReceipt.fill.liquidityUsd)} />
+              <Row label="Pool depth" value={formatUsdCompact(lastReceipt.fill.liquidityUsd)} />
               <Row label="Source" value={lastReceipt.fill.source} />
               <Row
                 label={mode === "live" ? "Mark time" : "Scenario time"}
@@ -468,15 +504,15 @@ export function RoomTradeTicket({
 
       {fills.length > 0 && (
         <section className="card overflow-hidden" aria-label="Your room fills">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3">
+          <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-2.5 sm:px-5">
             <p className="label">Your fills ({fills.length})</p>
-            <span className="text-[10px] text-muted">Private to you</span>
+            <span className="text-[10px] text-subtle">Private to you</span>
           </div>
-          <ul className="max-h-56 divide-y divide-line overflow-y-auto">
+          <ul className="max-h-52 divide-y divide-line overflow-y-auto">
             {fills.map((entry, idx) => (
               <li
                 key={`${entry.round}-${entry.fill.timestamp}-${idx}`}
-                className="flex items-center justify-between gap-2 px-5 py-2.5 text-xs"
+                className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-5"
               >
                 <div>
                   <span
@@ -486,11 +522,15 @@ export function RoomTradeTicket({
                   >
                     {entry.fill.side}
                   </span>
-                  <span className="num font-medium">{formatUnits(entry.fill.units)}</span>
-                  <span className="ml-1.5 text-[10px] text-muted">R{entry.round}</span>
+                  <span className="num font-medium text-ink">
+                    {formatUnits(entry.fill.units)}
+                  </span>
+                  <span className="ml-1.5 text-[10px] text-subtle">R{entry.round}</span>
                 </div>
                 <div className="text-right">
-                  <span className="num font-semibold">{formatUsd(entry.fill.totalUsd)}</span>
+                  <span className="num font-semibold text-ink">
+                    {formatUsd(entry.fill.totalUsd)}
+                  </span>
                   <span className="num block text-[10px] text-muted">
                     @{formatPrice(entry.fill.effectivePrice)} ·{" "}
                     {formatPctUnsigned(entry.fill.slippagePct, 2)} slip

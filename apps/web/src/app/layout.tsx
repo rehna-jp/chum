@@ -7,26 +7,26 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: `${PROJECT_NAME} — paper-trading long-tail Solana`,
+    default: `${PROJECT_NAME} — paper-trading arena for long-tail Solana`,
     template: `%s · ${PROJECT_NAME}`,
   },
   description:
-    "A paper-trading battle royale on long-tail Solana tokens. Real Coingecko prices, visible slippage, and a safety filter that shows every rejection.",
+    "A multiplayer paper-trading battle royale on long-tail Solana tokens. Real CoinGecko prices, constant-product slippage, and exit-value elimination cuts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>
+    <html lang="en" className="dark">
+      <body className="min-h-screen flex flex-col">
         <SolanaWalletProvider>
           <a
             href="#main"
-            className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ink focus:px-4 focus:py-2 focus:text-white"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-cyan focus:px-4 focus:py-2 focus:text-xs focus:font-bold focus:text-[#05080d]"
           >
             Skip to content
           </a>
           <SiteHeader tagline={PROJECT_TAGLINE} />
-          <main id="main" className="mx-auto w-full max-w-6xl px-5 pb-24 pt-8 sm:px-8">
+          <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 lg:px-8">
             {children}
           </main>
           <SiteFooter />

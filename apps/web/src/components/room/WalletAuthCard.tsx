@@ -42,8 +42,6 @@ export function WalletAuthCard({
   const activeAddress = connected && publicKey ? publicKey.toBase58() : null;
   const isVerifiedForActive = activeAddress !== null && verifiedWallet === activeAddress;
 
-  // If the user switches accounts or disconnects in the browser while in the
-  // lobby, clear the server-side wallet binding so the session stays accurate.
   useEffect(() => {
     if (inRunningGame || !welcome) return;
     if (verifiedWallet !== null && activeAddress !== verifiedWallet) {
@@ -81,36 +79,36 @@ export function WalletAuthCard({
   }
 
   return (
-    <section className="card p-5 space-y-3" aria-label="Solana devnet wallet sign-in">
+    <section className="card p-5 space-y-3" aria-label="Optional Solana devnet wallet sign-in">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="label">Solana sign-in · devnet only</p>
-          <p className="mt-0.5 text-sm font-bold">
+          <p className="label">Optional · Solana Devnet</p>
+          <p className="mt-0.5 text-sm font-bold text-ink">
             {isVerifiedForActive
-              ? "Wallet verified on server"
+              ? "Wallet verified on seat"
               : activeAddress
-                ? "Sign message to verify wallet"
-                : "Connect Phantom or Solflare"}
+                ? "Sign challenge to verify"
+                : "Connect Phantom / Solflare"}
           </p>
         </div>
         <span
-          className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
             isVerifiedForActive
               ? "bg-accent-soft text-accent"
               : activeAddress
                 ? "bg-warn-soft text-warn"
-                : "border border-line bg-[#fafaf7] text-muted"
+                : "border border-line bg-surface text-muted"
           }`}
         >
-          {isVerifiedForActive ? "Verified · devnet" : activeAddress ? "Unsigned" : "Devnet only"}
+          {isVerifiedForActive ? "Verified" : activeAddress ? "Unsigned" : "Optional"}
         </span>
       </div>
 
       {!activeAddress ? (
         <div className="space-y-3">
           <p className="text-xs leading-relaxed text-muted">
-            Connect Phantom or Solflare on devnet and sign a one-time challenge message to tie your
-            session to your wallet. No private keys on the server.
+            Playing works without a wallet. Optionally sign a free devnet challenge to display a
+            verified address on your seat.
           </p>
           <button
             type="button"
@@ -122,14 +120,14 @@ export function WalletAuthCard({
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="rounded-xl border border-line bg-[#fafaf7] px-3.5 py-2.5 text-xs">
+          <div className="panel-inset px-3.5 py-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted">{wallet?.adapter.name ?? "Wallet"}</span>
               <span className="num font-semibold text-ink">{shortAddress(activeAddress, 6)}</span>
             </div>
             {isVerifiedForActive && (
               <p className="mt-1 text-[11px] text-accent">
-                Ed25519 signature verified by server. Your seat carries this devnet address.
+                Ed25519 signature verified by server (devnet).
               </p>
             )}
           </div>
@@ -145,25 +143,27 @@ export function WalletAuthCard({
                 ? "Waiting for wallet signature…"
                 : !welcome
                   ? "Connect to game server first"
-                  : "Sign message to authenticate"}
+                  : "Sign message to verify"}
             </button>
           )}
 
           {signError && (
-            <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{signError}</p>
+            <p className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
+              {signError}
+            </p>
           )}
 
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
-              className="text-muted underline hover:text-ink"
+              className="text-muted underline hover:text-cyan"
               onClick={() => setPickerOpen(true)}
             >
               Switch wallet
             </button>
             <button
               type="button"
-              className="text-muted underline hover:text-ink"
+              className="text-muted underline hover:text-cyan"
               onClick={() => {
                 if (!inRunningGame && verifiedWallet) onClearWallet();
                 void disconnect();

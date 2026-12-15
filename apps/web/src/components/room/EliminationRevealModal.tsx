@@ -36,39 +36,39 @@ export function EliminationRevealModal({
 
   return (
     <div
-      className="animate-reveal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      className="animate-reveal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cut-reveal-title"
     >
-      <div className="animate-reveal-panel card max-h-[90vh] w-full max-w-2xl overflow-hidden shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-[#fafaf7] px-6 py-4">
+      <div className="animate-reveal-panel card max-h-[90vh] w-full max-w-2xl overflow-hidden border-line-strong shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-4 sm:px-6">
           <div>
             <p className="label text-danger">Round {cut.round} cut settled</p>
-            <h2 id="cut-reveal-title" className="mt-0.5 text-2xl font-bold tracking-tight">
+            <h2 id="cut-reveal-title" className="mt-0.5 text-xl font-bold tracking-tight text-ink sm:text-2xl">
               Hidden books revealed
             </h2>
           </div>
-          <span className="animate-reveal-stamp rounded-full border border-danger/30 bg-danger-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-danger">
+          <span className="animate-reveal-stamp rounded-md border border-danger/40 bg-danger-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-danger">
             {cut.revealed.length} eliminated
           </span>
         </div>
 
-        <div className="max-h-[65vh] space-y-4 overflow-y-auto p-6">
+        <div className="max-h-[65vh] space-y-4 overflow-y-auto p-5 sm:p-6">
           <p className="text-xs leading-relaxed text-muted">
             Ranked on exit-value equity at round {cut.round}. Eliminated players&apos; books are now
             frozen and unsealed below; the {survivorCount} survivor(s) keep their positions hidden.
           </p>
 
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {cut.revealed.map((player, idx) => {
               const isYou = player.playerId === viewerId;
               return (
                 <article
                   key={player.playerId}
                   style={{ animationDelay: `${120 + idx * 140}ms` }}
-                  className={`animate-reveal-row rounded-2xl border p-4 ${
-                    isYou ? "border-danger bg-danger-soft/35" : "border-line bg-white"
+                  className={`animate-reveal-row rounded-xl border p-4 ${
+                    isYou ? "border-danger bg-danger-soft/40" : "border-line bg-surface"
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -77,9 +77,9 @@ export function EliminationRevealModal({
                         <span className="num rounded bg-danger px-2 py-0.5 text-[10px] font-bold uppercase text-white">
                           Exit #{player.exitOrder}
                         </span>
-                        <h3 className="text-base font-bold">{player.displayName}</h3>
+                        <h3 className="text-base font-bold text-ink">{player.displayName}</h3>
                         {isYou && (
-                          <span className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                          <span className="rounded bg-cyan px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#05080d]">
                             You
                           </span>
                         )}
@@ -94,7 +94,7 @@ export function EliminationRevealModal({
                     </div>
 
                     <div className="text-right">
-                      <p className="num text-lg font-bold">{formatUsd(player.equityUsd)}</p>
+                      <p className="num text-lg font-bold text-ink">{formatUsd(player.equityUsd)}</p>
                       <p
                         className={`num text-xs font-bold ${
                           player.pnlUsd >= 0 ? "text-accent" : "text-danger"
@@ -107,7 +107,7 @@ export function EliminationRevealModal({
                   </div>
 
                   {player.unpricedMints.length > 0 && (
-                    <p className="mt-2 rounded-lg bg-warn-soft px-3 py-1.5 text-[11px] text-warn">
+                    <p className="mt-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-1.5 text-[11px] text-warn">
                       Unpriceable positions marked to $0: {player.unpricedMints.join(", ")}
                     </p>
                   )}
@@ -124,11 +124,11 @@ export function EliminationRevealModal({
                           <div
                             key={pos.mint}
                             style={{ animationDelay: `${220 + idx * 140 + posIdx * 90}ms` }}
-                            className="animate-reveal-row rounded-xl border border-line bg-[#fafaf7] px-3.5 py-2.5 text-xs"
+                            className="animate-reveal-row rounded-lg border border-line bg-card px-3.5 py-2.5 text-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
-                                <span className="font-bold">{symbol}</span>
+                                <span className="font-bold text-ink">{symbol}</span>
                                 <span className="num ml-2 text-muted">
                                   {formatUnits(pos.units)} units
                                 </span>
@@ -178,10 +178,10 @@ export function EliminationRevealModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-[#fafaf7] px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-4 sm:px-6">
           <Attribution />
           <button type="button" className="btn-primary" onClick={onDismiss}>
-            {cut.gameOver ? "View winner podium →" : "Continue room"}
+            {cut.gameOver ? "View winner podium →" : "Continue match"}
           </button>
         </div>
       </div>

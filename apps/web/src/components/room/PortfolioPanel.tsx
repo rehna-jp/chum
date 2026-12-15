@@ -40,16 +40,18 @@ export function PortfolioPanel({
 
   return (
     <section className="card overflow-hidden" aria-label="Your portfolio">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3.5 sm:px-5">
         <div>
-          <p className="label">Your portfolio · private to you</p>
-          <h2 className="mt-0.5 text-lg font-bold tracking-tight">
-            Exit value vs mid value
+          <p className="label text-cyan">Your portfolio · private to you</p>
+          <h2 className="mt-0.5 text-base font-bold tracking-tight text-ink">
+            Mid value vs Exit value (ranked)
           </h2>
         </div>
         <span
-          className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase ${
-            alive ? "bg-accent-soft text-accent" : "bg-danger-soft text-danger"
+          className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+            alive
+              ? "border-accent/30 bg-accent-soft text-accent"
+              : "border-danger/30 bg-danger-soft text-danger"
           }`}
         >
           {alive
@@ -58,30 +60,25 @@ export function PortfolioPanel({
         </span>
       </div>
 
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-4 sm:p-5">
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-line bg-[#fafaf7] p-4">
-            <p className="label">Mid value (display only)</p>
-            <p className="num mt-1.5 text-2xl font-bold text-muted">
-              {formatUsd(naiveMidEquity)}
-            </p>
-            <p className="mt-1 text-[11px] text-muted">
-              Cash {formatUsd(effectiveCash)} + mid positions {formatUsd(positionsMidValue)}.
-              Ignores exit slippage and fees.
+          <div className="panel-inset p-3.5">
+            <p className="label">Mid value (illusion)</p>
+            <p className="num mt-1 text-xl font-bold text-muted">{formatUsd(naiveMidEquity)}</p>
+            <p className="mt-1 text-[11px] text-subtle">
+              Cash {formatUsd(effectiveCash)} + mid {formatUsd(positionsMidValue)}. Ignores exit
+              slippage.
             </p>
           </div>
 
-          <div className="rounded-xl border border-ink/20 bg-white p-4">
+          <div className="rounded-lg border border-cyan/35 bg-surface p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="label text-ink">Exit value (ranked)</p>
-              <span className={`num text-xs font-bold ${pnlTone}`}>
-                {formatPct(pnlPct)}
-              </span>
+              <p className="label text-cyan">Exit value (real score)</p>
+              <span className={`num text-xs font-bold ${pnlTone}`}>{formatPct(pnlPct)}</span>
             </div>
-            <p className="num mt-1.5 text-2xl font-bold">{formatUsd(rankedEquity)}</p>
+            <p className="num mt-1 text-xl font-bold text-ink">{formatUsd(rankedEquity)}</p>
             <p className="mt-1 text-[11px] text-muted">
-              Cash {formatUsd(effectiveCash)} + exit positions {formatUsd(positionsExitValue)}.
-              PnL{" "}
+              Cash {formatUsd(effectiveCash)} + exit {formatUsd(positionsExitValue)}. PnL{" "}
               <span className={`num font-semibold ${pnlTone}`}>
                 {pnlUsd >= 0 ? "+" : ""}
                 {formatUsd(pnlUsd)}
@@ -90,34 +87,34 @@ export function PortfolioPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 rounded-xl border border-line bg-[#fafaf7] px-4 py-3 text-xs">
+        <div className="panel-inset grid grid-cols-3 gap-3 px-3.5 py-2.5 text-xs">
           <div>
             <p className="text-[10px] uppercase tracking-wide text-muted">Available cash</p>
-            <p className="num mt-0.5 font-bold">{formatUsd(effectiveCash)}</p>
+            <p className="num mt-0.5 font-bold text-ink">{formatUsd(effectiveCash)}</p>
           </div>
           <div>
             <p className="text-[10px] uppercase tracking-wide text-muted">Exit cost gap</p>
-            <p className={`num mt-0.5 font-bold ${exitCostUsd > 0 ? "text-danger" : ""}`}>
+            <p className={`num mt-0.5 font-bold ${exitCostUsd > 0 ? "text-danger" : "text-ink"}`}>
               −{formatUsd(exitCostUsd)}
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted">Bankroll</p>
-            <p className="num mt-0.5 font-bold">{formatUsd(startingBankrollUsd, 0)}</p>
+            <p className="text-[10px] uppercase tracking-wide text-muted">Start cash</p>
+            <p className="num mt-0.5 font-bold text-ink">{formatUsd(startingBankrollUsd, 0)}</p>
           </div>
         </div>
 
-        {(!portfolio || portfolio.positions.length === 0) ? (
-          <div className="rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 py-5 text-center text-xs text-muted">
+        {!portfolio || portfolio.positions.length === 0 ? (
+          <div className="panel-inset border-dashed px-4 py-5 text-center text-xs text-muted">
             No open {symbol} position. Your equity is 100% paper cash.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {portfolio.positions.map((pos) => (
-              <div key={pos.mint} className="rounded-xl border border-line p-4">
+              <div key={pos.mint} className="panel-inset p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="text-sm font-bold">{symbol}</span>
+                    <span className="text-sm font-bold text-ink">{symbol}</span>
                     <span className="num ml-2 text-xs text-muted">
                       {formatUnits(pos.units)} tokens
                     </span>
@@ -133,47 +130,47 @@ export function PortfolioPanel({
                 </div>
 
                 {!pos.priceable && (
-                  <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+                  <p className="mt-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">
                     {pos.note ?? "Position cannot be priced and is marked to $0."}
                   </p>
                 )}
 
-                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-xs sm:grid-cols-4">
+                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-2.5 text-xs sm:grid-cols-4">
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Mid value</dt>
+                    <dt className="text-[10px] uppercase text-subtle">Mid value</dt>
                     <dd className="num font-medium text-muted">{formatUsd(pos.midValueUsd)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Exit value</dt>
-                    <dd className="num font-bold">{formatUsd(pos.exitValueUsd)}</dd>
+                    <dt className="text-[10px] uppercase text-subtle">Exit value</dt>
+                    <dd className="num font-bold text-ink">{formatUsd(pos.exitValueUsd)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Exit price</dt>
-                    <dd className="num font-medium">{formatPrice(pos.exitPrice)}</dd>
+                    <dt className="text-[10px] uppercase text-subtle">Exit price</dt>
+                    <dd className="num font-medium text-ink">{formatPrice(pos.exitPrice)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Pool share</dt>
-                    <dd className="num font-medium">
+                    <dt className="text-[10px] uppercase text-subtle">Pool share</dt>
+                    <dd className="num font-medium text-ink">
                       {formatPctUnsigned(pos.exitShareOfLiquidityPct, 3)}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Cost basis</dt>
-                    <dd className="num font-medium">{formatUsd(pos.costBasisUsd)}</dd>
+                    <dt className="text-[10px] uppercase text-subtle">Cost basis</dt>
+                    <dd className="num font-medium text-ink">{formatUsd(pos.costBasisUsd)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Exit slippage</dt>
+                    <dt className="text-[10px] uppercase text-subtle">Exit slip</dt>
                     <dd className="num font-medium text-danger">
                       {formatPctUnsigned(pos.exitSlippagePct, 2)} ({formatUsd(pos.exitSlippageUsd)})
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Exit fee</dt>
-                    <dd className="num font-medium">{formatUsd(pos.exitFeeUsd)}</dd>
+                    <dt className="text-[10px] uppercase text-subtle">Exit fee</dt>
+                    <dd className="num font-medium text-ink">{formatUsd(pos.exitFeeUsd)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase text-muted">Mark time</dt>
-                    <dd className="num font-medium">{formatDateTime(pos.markTimestamp)}</dd>
+                    <dt className="text-[10px] uppercase text-subtle">Mark time</dt>
+                    <dd className="num font-medium text-muted">{formatDateTime(pos.markTimestamp)}</dd>
                   </div>
                 </dl>
               </div>
@@ -181,10 +178,8 @@ export function PortfolioPanel({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[10px] text-muted">
-          <span>
-            Exit value simulates liquidating 100% of your holdings in one trade against pool depth.
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[10px] text-subtle">
+          <span>Exit value simulates selling 100% of your holdings in one trade.</span>
           <Attribution />
         </div>
       </div>

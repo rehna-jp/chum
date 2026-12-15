@@ -1,51 +1,67 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #f4f4f1;
-  --color-ink: #17191c;
-  --color-muted: #63676e;
-  --color-line: #e2e2dc;
-  --color-card: #ffffff;
-  --color-accent: #1b5b47;
-  --color-accent-soft: #e7f2ec;
-  --color-danger: #a0322b;
-  --color-danger-soft: #fbeceb;
-  --color-warn: #7a5312;
-  --color-warn-soft: #fbf3e2;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --color-paper: #07090d;
+  --color-ink: #eef2f7;
+  --color-muted: #8b97a8;
+  --color-subtle: #5c677a;
+  --color-line: #1d2636;
+  --color-line-strong: #2c384e;
+  --color-card: #0d121a;
+  --color-surface: #121924;
+  --color-surface-hover: #17202e;
+  --color-cyan: #22d3ee;
+  --color-cyan-soft: rgba(34, 211, 238, 0.12);
+  --color-accent: #10b981;
+  --color-accent-soft: rgba(16, 185, 129, 0.13);
+  --color-danger: #f43f5e;
+  --color-danger-soft: rgba(244, 63, 94, 0.13);
+  --color-warn: #f59e0b;
+  --color-warn-soft: rgba(245, 158, 11, 0.13);
+  --font-sans: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    color-scheme: dark;
   }
 
   body {
     background-color: var(--color-paper);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -15%, rgba(34, 211, 238, 0.08), transparent),
+      linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    background-size: 100% 100%, 48px 48px, 48px 48px;
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-feature-settings: "cv02", "cv03", "cv04";
     -webkit-font-smoothing: antialiased;
   }
 
   ::selection {
-    background: #cfe6da;
+    background: rgba(34, 211, 238, 0.25);
+    color: #ffffff;
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-cyan);
     outline-offset: 2px;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-line bg-card;
+    @apply rounded-xl border border-line bg-card;
+  }
+
+  .panel-inset {
+    @apply rounded-lg border border-line bg-surface;
   }
 
   .label {
-    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted;
+    @apply text-[10px] font-semibold uppercase tracking-[0.14em] text-muted;
   }
 
   .num {
@@ -54,21 +70,21 @@
   }
 
   .link {
-    @apply underline decoration-line underline-offset-4 transition-colors hover:decoration-accent;
+    @apply underline decoration-line-strong underline-offset-4 transition-colors hover:text-cyan hover:decoration-cyan;
   }
 
   .btn,
   .btn-primary,
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-primary {
-    @apply bg-ink text-white hover:bg-black disabled:bg-[#c9c9c4] disabled:text-white;
+    @apply bg-cyan text-[#05080d] hover:bg-[#67e8f9] active:scale-[0.99];
   }
 
   .btn-ghost {
-    @apply border border-line bg-card text-ink hover:border-[#c9c9c4];
+    @apply border border-line-strong bg-surface text-ink hover:border-muted/60 hover:bg-surface-hover;
   }
 }
 

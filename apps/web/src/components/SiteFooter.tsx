@@ -4,30 +4,37 @@ import { Attribution } from "./Attribution";
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-line bg-white">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-5 py-8 sm:px-8 md:flex-row md:items-start md:justify-between">
-        <div className="max-w-md space-y-2">
-          <p className="text-sm font-semibold">Paper money. Real market data.</p>
+    <footer className="border-t border-line bg-card/80">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-7 sm:px-6 md:flex-row md:items-start md:justify-between lg:px-8">
+        <div className="max-w-lg space-y-1.5">
+          <p className="text-xs font-bold uppercase tracking-wider text-ink">
+            Paper money only · Real CoinGecko market data
+          </p>
           <p className="text-xs leading-relaxed text-muted">
-            Every price, candle and liquidity figure on this site comes from CoinGecko and keeps its
-            fetch time. Fills are simulated with a constant-product approximation, not a route
-            simulation. No real funds are at risk and nothing here is financial advice.
+            Every price, candle, and pool reserve comes from CoinGecko and preserves its fetch
+            timestamp. Fills use a constant-product slippage model, not a route simulation. No
+            real funds or wagering are involved.
           </p>
         </div>
         <div className="flex flex-col gap-2 text-xs text-muted md:items-end">
           <Attribution />
-          <a
-            className="link"
-            href={COINGECKO_ATTRIBUTION_URL}
-            target="_blank"
-            rel="noreferrer"
-            title={COINGECKO_ATTRIBUTION}
-          >
-            coingecko.com
-          </a>
-          <Link className="link" href="/#method">
-            Method and assumptions
-          </Link>
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              className="link"
+              href={COINGECKO_ATTRIBUTION_URL}
+              target="_blank"
+              rel="noreferrer"
+              title={COINGECKO_ATTRIBUTION}
+            >
+              coingecko.com
+            </a>
+            <Link className="link" href="/#method">
+              Slippage math &amp; assumptions
+            </Link>
+            <Link className="link" href="/play">
+              Play Arena
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "@/lib/format";
 
 interface PriceChartProps {
-  /** Raw Coingecko rows: [timestamp, open, high, low, close, volume]. */
+  /** Raw CoinGecko rows: [timestamp, open, high, low, close, volume]. */
   candles: number[][];
   timeframe: "minute" | "hour";
   symbol: string;
@@ -25,7 +25,7 @@ function fmtPrice(value: number): string {
   return `$${value.toPrecision(6)}`;
 }
 
-function fmtTick(seconds: number, timeframe: "minute" | "hour"): string {
+function fmtTick(seconds: number): string {
   const date = new Date(seconds * 1000);
   if (Number.isNaN(date.getTime())) return "—";
   const day = date.toLocaleDateString("en-GB", {
@@ -39,7 +39,7 @@ function fmtTick(seconds: number, timeframe: "minute" | "hour"): string {
     minute: "2-digit",
     hour12: false,
   });
-  return timeframe === "minute" ? `${day} ${time}` : `${day} ${time}`;
+  return `${day} ${time}`;
 }
 
 export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProps) {
@@ -81,12 +81,22 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
     for (let index = 0; index < count; index += 1) {
       line += `${index === 0 ? "M" : "L"}${x(index).toFixed(2)},${y(closes[index] as number).toFixed(2)}`;
     }
-    const area =
-      count > 1
-        ? `${line}L${WIDTH},${PRICE_BOTTOM}L0,${PRICE_BOTTOM}Z`
-        : "";
+    const area = count > 1 ? `${line}L${WIDTH},${PRICE_BOTTOM}L0,${PRICE_BOTTOM}Z` : "";
 
-    return { count, closes, volumes, min, max, maxVolume, x, y, line, area, first: closes[0] ?? 0, last: closes[count - 1] ?? 0 };
+    return {
+      count,
+      closes,
+      volumes,
+      min,
+      max,
+      maxVolume,
+      x,
+      y,
+      line,
+      area,
+      first: closes[0] ?? 0,
+      last: closes[count - 1] ?? 0,
+    };
   }, [candles]);
 
   const selected = hover !== null ? candles[hover] : candles[candles.length - 1];
@@ -95,14 +105,14 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
   const changePct =
     geometry.first > 0 ? ((geometry.last - geometry.first) / geometry.first) * 100 : null;
   const rising = (changePct ?? 0) >= 0;
-  const stroke = rising ? "#1b5b47" : "#a0322b";
+  const stroke = rising ? "#10b981" : "#f43f5e";
 
   if (error || candles.length === 0) {
     return (
-      <div className="flex min-h-56 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-[#fafaf7] px-6 py-10 text-center">
-        <p className="text-sm font-semibold">Chart unavailable</p>
+      <div className="flex min-h-56 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+        <p className="text-sm font-semibold text-ink">Chart unavailable</p>
         <p className="max-w-md text-xs leading-relaxed text-muted">
-          {error ?? "No candles were returned for this pool. The page will not draw a substitute price."}
+          {error ?? "No candles were returned for this pool. No substitute price is drawn."}
         </p>
       </div>
     );
@@ -117,13 +127,13 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
 
   return (
     <div className="relative">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <span className="num text-lg font-semibold">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex items-baseline gap-2.5">
+          <span className="num text-xl font-bold text-ink">
             {selectedClose === null ? "unavailable" : fmtPrice(selectedClose)}
           </span>
           <span className="text-[11px] text-muted">
-            {hover !== null ? "hovered close" : "last close"}
+            {hover !== null ? "Hovered close" : "Latest close"}
           </span>
         </div>
         <span className="num text-[11px] text-muted">
@@ -133,7 +143,7 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
 
       <div
         ref={wrapper}
-        className="relative touch-none select-none"
+        className="relative touch-none select-none rounded-lg border border-line bg-paper/70 p-2"
         onPointerMove={(event) => {
           const rect = wrapper.current?.getBoundingClientRect();
           if (!rect || rect.width === 0) return;
@@ -151,8 +161,8 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
         >
           <defs>
             <linearGradient id={`area-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={stroke} stopOpacity="0.18" />
-              <stop offset="100%" stopColor={stroke} stopOpacity="0.01" />
+              <stop offset="0%" stopColor={stroke} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={stroke} stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
@@ -163,7 +173,7 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
               x2={WIDTH}
               y1={TOP + (PRICE_BOTTOM - TOP) * fraction}
               y2={TOP + (PRICE_BOTTOM - TOP) * fraction}
-              stroke="#e7e7e1"
+              stroke="#1d2636"
               strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
@@ -180,8 +190,8 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
                 y={VOLUME_BOTTOM - height}
                 width={Math.max(0.8, WIDTH / Math.max(geometry.count, 1) - 0.4)}
                 height={height}
-                fill="#c9cdc7"
-                opacity={0.55}
+                fill="#2c384e"
+                opacity={0.75}
               />
             );
           })}
@@ -207,7 +217,8 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
                 x2={geometry.x(hover)}
                 y1={TOP}
                 y2={PRICE_BOTTOM}
-                stroke="#8b8f88"
+                stroke="#22d3ee"
+                strokeOpacity={0.6}
                 strokeWidth={1}
                 strokeDasharray="3 3"
                 vectorEffect="non-scaling-stroke"
@@ -217,19 +228,19 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
                 cy={geometry.y(geometry.closes[hover] ?? geometry.last)}
                 r={4}
                 fill={stroke}
-                stroke="#ffffff"
-                strokeWidth={1.5}
+                stroke="#07090d"
+                strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
               />
             </>
           )}
         </svg>
 
-        <div className="pointer-events-none absolute right-0 top-0 flex flex-col items-end gap-0.5 text-[10px] text-muted">
-          <span className="num">{fmtPrice(geometry.max)}</span>
+        <div className="pointer-events-none absolute right-3 top-2 text-[10px] text-muted">
+          <span className="num rounded bg-card/85 px-1.5 py-0.5">{fmtPrice(geometry.max)}</span>
         </div>
-        <div className="pointer-events-none absolute bottom-[62px] right-0 text-[10px] text-muted">
-          <span className="num">{fmtPrice(geometry.min)}</span>
+        <div className="pointer-events-none absolute bottom-[64px] right-3 text-[10px] text-muted">
+          <span className="num rounded bg-card/85 px-1.5 py-0.5">{fmtPrice(geometry.min)}</span>
         </div>
       </div>
 
@@ -238,13 +249,13 @@ export function PriceChart({ candles, timeframe, symbol, error }: PriceChartProp
           const row = candles[index];
           return (
             <span key={position} className="num">
-              {row ? fmtTick(row[0] ?? 0, timeframe) : "—"}
+              {row ? fmtTick(row[0] ?? 0) : "—"}
             </span>
           );
         })}
       </div>
-      <p className="mt-1 text-[10px] text-muted">
-        Volume bars below the price line. Hover or tap the chart to inspect a candle close.
+      <p className="mt-1 text-[10px] text-subtle">
+        Volume histogram at base. Hover or drag across the chart to inspect candle closes.
       </p>
     </div>
   );

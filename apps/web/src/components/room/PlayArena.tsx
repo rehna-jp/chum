@@ -72,7 +72,7 @@ export function PlayArena({
 
   const errorBanner = serverError ? (
     <div
-      className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger"
+      className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-danger/35 bg-danger-soft px-4 py-3 text-xs text-danger"
       role="alert"
     >
       <div>
@@ -167,17 +167,24 @@ export function PlayArena({
   const activeRound = room.round;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {errorBanner}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="num rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-bold">
-              Room {room.id}
-            </span>
-            <span className="text-xs font-semibold text-muted">{room.scenario.label}</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="num rounded-md border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-bold text-cyan">
+            Room {room.id}
+          </span>
+          <span
+            className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+              room.mode === "live"
+                ? "bg-cyan-soft text-cyan"
+                : "bg-accent-soft text-accent"
+            }`}
+          >
+            {room.mode}
+          </span>
+          <span className="text-xs font-semibold text-muted">{room.scenario.label}</span>
         </div>
         <div className="flex items-center gap-2">
           {status !== "connected" && (
@@ -199,10 +206,10 @@ export function PlayArena({
         </div>
       </div>
 
-      <RoundCountdown room={room} clockOffsetMs={clockOffsetMs} />
+      <RoundCountdown room={room} portfolio={portfolio} clockOffsetMs={clockOffsetMs} />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
-        <div className="space-y-6">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
+        <div className="space-y-5">
           <RoomChart
             mode={room.mode}
             symbol={room.token.symbol}
@@ -214,25 +221,27 @@ export function PlayArena({
             liquidityFetchedAt={room.token.liquidityFetchedAt}
           />
 
-          <PortfolioPanel
-            symbol={room.token.symbol}
-            portfolio={portfolio}
-            cashUsd={room.you?.cashUsd ?? room.startingBankrollUsd}
-            startingBankrollUsd={room.startingBankrollUsd}
-            alive={room.you?.alive ?? false}
-            eliminatedRound={viewerEliminated?.round ?? null}
-          />
+          <div className="grid gap-5 xl:grid-cols-2 xl:items-start">
+            <PortfolioPanel
+              symbol={room.token.symbol}
+              portfolio={portfolio}
+              cashUsd={room.you?.cashUsd ?? room.startingBankrollUsd}
+              startingBankrollUsd={room.startingBankrollUsd}
+              alive={room.you?.alive ?? false}
+              eliminatedRound={viewerEliminated?.round ?? null}
+            />
 
-          <LeaderboardPanel
-            room={room}
-            portfolio={portfolio}
-            cutHistory={cutHistory}
-            eliminatedByPlayerId={eliminatedByPlayerId}
-            onOpenReveal={openReveal}
-          />
+            <LeaderboardPanel
+              room={room}
+              portfolio={portfolio}
+              cutHistory={cutHistory}
+              eliminatedByPlayerId={eliminatedByPlayerId}
+              onOpenReveal={openReveal}
+            />
+          </div>
         </div>
 
-        <aside className="space-y-4 lg:sticky lg:top-20">
+        <aside className="space-y-4 lg:sticky lg:top-18">
           {activeRound && (
             <RoomTradeTicket
               mode={room.mode}
@@ -254,10 +263,10 @@ export function PlayArena({
 
           {events.length > 0 && (
             <section className="card overflow-hidden" aria-label="Room feed">
-              <div className="border-b border-line px-5 py-3">
-                <p className="label">Room feed</p>
+              <div className="border-b border-line bg-surface px-4 py-2.5 sm:px-5">
+                <p className="label">Match activity</p>
               </div>
-              <ul className="max-h-44 divide-y divide-line overflow-y-auto px-5 py-1 text-[11px]">
+              <ul className="max-h-44 divide-y divide-line overflow-y-auto px-4 py-1 text-[11px] sm:px-5">
                 {events.map((event) => (
                   <li
                     key={event.id}
@@ -266,7 +275,9 @@ export function PlayArena({
                         ? "font-semibold text-danger"
                         : event.kind === "win"
                           ? "font-semibold text-accent"
-                          : "text-muted"
+                          : event.kind === "warn"
+                            ? "text-warn"
+                            : "text-muted"
                     }`}
                   >
                     {event.text}

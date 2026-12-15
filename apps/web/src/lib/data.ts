@@ -193,7 +193,7 @@ function marketChartView(marketToken: MarketTokenMarket | null): ChartView {
     endpoint: marketToken?.chart?.endpoint ?? "",
     label:
       candles.length > 0
-        ? `${candles.length} hourly Coingecko candles`
+        ? `${candles.length} hourly CoinGecko candles`
         : "No hourly candles for this pool",
     error: marketToken?.chartError ?? null,
   };

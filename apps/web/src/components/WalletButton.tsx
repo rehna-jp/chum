@@ -57,7 +57,6 @@ export function WalletPickerModal({
     select(name);
   }
 
-  // Prioritize Phantom and Solflare, then any other Wallet Standard adapters.
   const orderedWallets = [...wallets].sort((a, b) => {
     const rank = (name: string) =>
       name.toLowerCase().includes("phantom")
@@ -70,22 +69,22 @@ export function WalletPickerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex min-h-screen items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wallet-modal-title"
     >
-      <div className="card w-full max-w-md overflow-hidden shadow-xl">
-        <div className="flex items-center justify-between gap-2 border-b border-line bg-[#fafaf7] px-5 py-4">
+      <div className="card w-full max-w-md overflow-hidden border-line-strong shadow-2xl animate-reveal-panel">
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-5 py-4">
           <div>
-            <p className="label">Solana · devnet only</p>
-            <h2 id="wallet-modal-title" className="mt-0.5 text-lg font-bold tracking-tight">
-              Connect wallet
+            <p className="label text-cyan">Solana · Devnet only</p>
+            <h2 id="wallet-modal-title" className="mt-0.5 text-base font-bold tracking-tight">
+              Connect wallet (optional)
             </h2>
           </div>
           <button
             type="button"
-            className="rounded-lg px-2 py-1 text-xs font-semibold text-muted hover:text-ink"
+            className="rounded-lg px-2.5 py-1 text-xs font-semibold text-muted hover:bg-surface-hover hover:text-ink"
             onClick={onClose}
           >
             Close
@@ -94,16 +93,16 @@ export function WalletPickerModal({
 
         <div className="space-y-4 p-5">
           {connected && publicKey && (
-            <div className="rounded-xl border border-accent/30 bg-accent-soft/50 p-3.5 text-xs">
+            <div className="rounded-lg border border-accent/30 bg-accent-soft p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-accent">
                   Connected ({wallet?.adapter.name ?? "Wallet"})
                 </span>
-                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase text-muted">
+                <span className="rounded bg-card px-2 py-0.5 text-[10px] font-bold uppercase text-muted">
                   Devnet
                 </span>
               </div>
-              <p className="num mt-1 break-all font-medium text-ink">
+              <p className="num mt-1.5 break-all font-medium text-ink">
                 {publicKey.toBase58()}
               </p>
               <button
@@ -127,13 +126,23 @@ export function WalletPickerModal({
               return (
                 <div
                   key={entry.adapter.name}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-line bg-white px-4 py-3"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3"
                 >
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold">{entry.adapter.name}</p>
-                    <p className="text-[11px] text-muted">
-                      {isInstalled ? "Detected in browser" : "Not detected"}
-                    </p>
+                  <div className="min-w-0 flex items-center gap-3">
+                    {entry.adapter.icon && (
+                      <img
+                        src={entry.adapter.icon}
+                        alt=""
+                        className="size-5 rounded"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div>
+                      <p className="text-sm font-bold text-ink">{entry.adapter.name}</p>
+                      <p className="text-[11px] text-muted">
+                        {isInstalled ? "Detected in browser" : "Not detected"}
+                      </p>
+                    </div>
                   </div>
                   {isInstalled ? (
                     <button
@@ -160,15 +169,14 @@ export function WalletPickerModal({
           </div>
 
           {error && (
-            <p className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
+            <p className="rounded-lg border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
               {error}
             </p>
           )}
 
           <p className="text-[11px] leading-relaxed text-muted">
-            Devnet only. Connecting lets you sign an off-chain message to verify wallet ownership
-            with the server. No private keys leave your wallet, and no transactions or real funds
-            are requested.
+            Devnet only. You do not need a wallet to play. Connecting lets you sign an off-chain
+            message to attach a verified devnet address to your seat.
           </p>
         </div>
       </div>
@@ -185,15 +193,15 @@ export function WalletButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-[#c9c9c4]"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-muted/60 hover:bg-surface-hover"
       >
         <span
-          className={`size-1.5 rounded-full ${connected ? "bg-accent" : "bg-muted"}`}
+          className={`size-1.5 rounded-full ${connected ? "bg-accent" : "bg-subtle"}`}
           aria-hidden
         />
-        <span className="text-[10px] font-bold uppercase text-muted">Devnet</span>
+        <span className="hidden text-[10px] font-bold uppercase text-muted sm:inline">Devnet</span>
         <span className="num">
-          {connected && publicKey ? shortAddress(publicKey.toBase58(), 4) : "Connect wallet"}
+          {connected && publicKey ? shortAddress(publicKey.toBase58(), 4) : "Wallet"}
         </span>
       </button>
       <WalletPickerModal open={open} onClose={() => setOpen(false)} />

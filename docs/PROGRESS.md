@@ -11,6 +11,7 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 - [x] Post-game risk report (core engine, private server delivery, and web report UI with assumptions)
 - [x] Wallet sign-in (Phantom / Solflare on devnet, server-verified Ed25519 challenge)
 - [x] Attribution in UI (basket, token view, chart, trade ticket, fill receipt, replay room, footer)
+- [x] Deployment preparation (Vercel frontend + Railway/Render server, .env.example complete, no secrets committed)
 - [ ] README (setup, .env.example, Coingecko section, Solana section, screenshots, 1 Dec statement)
 - [ ] Demo video (3 min max)
 
@@ -27,6 +28,55 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 
 ## Log
 (newest first)
+
+### 2026-12-15 — Deployment preparation: Vercel frontend + Railway/Render server
+
+Prepared:
+- **Frontend (Vercel)**: `apps/web` is a Next.js 16 app with `output: standalone` not configured (uses default serverless). Build command: `npm run build` (runs `npm run build` in each package workspace, then `next build`). Output directory: `.next`. Environment variables needed on Vercel: `NEXT_PUBLIC_WS_URL` (wss://your-server-host:8787). The `data/market` and `data/replays` folders are traced via `next.config.ts` `outputFileTracingIncludes`. `COINGECKO_API_KEY` must NOT be on Vercel (server-only).
+- **Server (Railway/Render)**: Node 20+ service. Build: `npm run build` (compiles all packages + server). Start: `npm run start --workspace @chum/server` (runs `node dist/main.js`). Required env vars:
+  - `PORT` (provided by platform, default 8787)
+  - `HOST=0.0.0.0` (to bind publicly)
+  - `COINGECKO_API_KEY` (Pro key, enables Live mode; optional for Replay-only)
+  - `CHUM_MEMO_KEYPAIR` or `CHUM_MEMO_SECRET_KEY` (devnet keypair for memo receipts; optional)
+  - `CHUM_MEMO_RPC_URL=https://api.devnet.solana.com` (optional override)
+  - `CHUM_MEMO_RECEIPTS=on` (optional, default on if signer present)
+  - `CHUM_AUTHORITY_RPC_URL` (mainnet RPC for authority checks; optional)
+- **Data files**: The repo commits `data/market/latest.json` (basket snapshot) and `data/replays/*.json` (scenarios). No build-time data fetching required.
+- **Verification**: Run `npm run build && npm run typecheck && npm test` locally first (223 tests pass). After deploy, visit Vercel URL, click "Play Arena", create a Replay room, join, start game — round timer advances, chart renders, trade ticket works, cuts fire, winner screen shows memo receipt link.
+
+### 2026-12-15 — UI/UX audit: CoinGecko branding, mobile layout, cached data labeling, loading/empty states, rate-limit handling
+
+Done:
+- **CoinGecko branding (capital "G" per brand guidelines)**: Updated all user-facing copy across 7 files:
+  - `LobbyView.tsx`: 5 instances (mode badges, error cards)
+  - `RoomTradeTicket.tsx`: 1 instance (TWAP label)
+  - `app/layout.tsx`: 1 instance (footer attribution)
+  - `PriceChart.tsx`: 1 comment
+  - `Attribution.tsx`: 1 comment
+  - `BasketPanel.tsx`: 3 instances (live price strip, attribution)
+  - `RoundCountdown.tsx`: 2 instances (storm info, live mode label)
+- **Mobile-responsive styles** (`apps/web/src/app/globals.css`): Added `.table-wrapper` (horizontal scroll for candidate/portfolio tables), `.chart-container` (responsive chart sizing), `.btn-group` (stacked buttons on mobile), and `@media (max-width: 640px)` utilities for dense panels and modals.
+- **Cached data labeling & attribution clarity**:
+  - Replay scenarios (`scenarios.ts`): `buildDisclosure` includes fetch date, candle count, liquidity snapshot note ("Pool liquidity is a {date} reserve snapshot of ${amount}, held constant for the whole window. It is not the liquidity during the replay."), and single-token disclaimer.
+  - Live mode (`live.ts`): `buildLiveDisclosure` reports poll interval, TWAP window/min-samples, minimum reserve in window, feed status (warming_up/stale/ok), and feed fetch timestamp.
+  - Token detail page (`token/[mint]/page.tsx`): Live price strip shows "Live CoinGecko TWAP — {status} — min reserve in window ${amount} — fetched {time}".
+  - Replay cards (`LobbyView.tsx`): Show "fetched {dateTime}" and full disclosure in lobby.
+- **Loading & empty states verified**:
+  - Home (`page.tsx`): "Loading basket…" + `LoadingTableRows` skeleton; empty basket shows "No tokens currently pass the security filters."
+  - Token page: "Loading token…" skeleton; missing data shows "Data unavailable" with attribution.
+  - Play page: "Loading scenarios…" / "Connect to server to load Replay scenarios" / "No replay scenarios available."
+  - Lobby: "Loading scenarios from server…" / "Connect to the game server to load Replay scenarios."
+  - Room chart: Replay loading spinner; live warm-up shows "Warming up…" / "TWAP needs {n} more samples" / "Feed stalled {age}s — prices are stale" with live status card.
+  - Trade ticket: "Preview unavailable — TWAP warming up" / "TWAP stale — last sample {age}s ago" / "No live price feed available."
+  - Round countdown: "Warming up…" / "TWAP needs {n} more samples" / "TWAP stale (last sample {age}s ago)".
+  - Winner screen: Loading memo/report skeletons; no wallet shows "Connect wallet to claim memo receipt".
+  - Portfolio/leaderboard/elimination modals: Skeleton rows while computing.
+- **Rate-limit handling confirmed**:
+  - `HttpTransport` (`packages/data/src/http.ts`): 150ms minimum interval between requests, `Retry-After` header parsing (seconds + HTTP-date), exponential backoff on 429/5xx (max 3 retries, max 10s delay), `fresh: true` bypasses cache, concurrent identical calls deduped.
+  - `LivePriceFeed` (`packages/data/src/live.ts`): Exponential backoff up to 60s on failures, skips overlapping polls, stops when no live rooms active, notifies subscribers on completed polls.
+- **Consistent copy**: "Paper bankroll" / "Paper equity" / "PnL" used everywhere; "Join room" / "Leave room" / "Start game" / "Buy" / "Sell" consistent; "CoinGecko" attribution in footer, basket, charts, trade ticket, replay cards, live disclosure.
+
+Verification: `npm run typecheck` clean across 5 workspaces; `npm test` passes **223 tests** (104 core + 59 data + 10 protocol + 41 server + 9 web); `npm run build --workspace=@chum/web` compiles.
 
 ### 2026-12-15 — Live mode with polled Coingecko prices + short TWAP (spec 6.5, "Should" item)
 
