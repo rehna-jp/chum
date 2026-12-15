@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: chum-server
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: HOST=0.0.0.0 node apps/server/dist/main.js
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: CHUM_MEMO_RECEIPTS
+        value: "off"
+      # Optional. Leave blank for Replay-only, or paste your CoinGecko Pro
+      # key when Render prompts you during Blueprint setup. Never commit it.
+      - key: COINGECKO_API_KEY
+        sync: false

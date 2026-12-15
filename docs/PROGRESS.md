@@ -29,6 +29,17 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 ## Log
 (newest first)
 
+### 2026-12-15 — Deployment switched to Render Blueprint (Railway abandoned)
+
+- Railway deploys failed repeatedly (Root Directory kept pointing at `apps/server`, so the Docker
+  context excluded `packages/*` and `tsc` was missing). Root `Dockerfile` + `railway.json` are still
+  committed, but the live path is **Render** via the new root `render.yaml` Blueprint: Docker build
+  from repo root, `HOST=0.0.0.0`, health check `/health`, free plan, `CHUM_MEMO_RECEIPTS=off`,
+  `COINGECKO_API_KEY` prompted at setup (`sync: false`, never committed). Manual steps for the user:
+  render.com → New + → Blueprint → connect repo → Apply → open `https://<service>.onrender.com/health`
+  → set Vercel `NEXT_PUBLIC_WS_URL=wss://<service>.onrender.com` → verify a Replay room end to end.
+  Note: Render free web services spin down after ~15 min idle (first hit after sleep is slow).
+
 ### 2026-12-15 — Deployment preparation: Vercel frontend + Railway/Render server
 
 Prepared:
