@@ -12,21 +12,37 @@
 import type {
   PortfolioFill,
   PortfolioMark,
+  RealizedVolatility,
   RevealedPlayer,
+  RiskReport,
   Standing,
+  StormRoundState,
+  StormWindow,
   TradeSide,
 } from "@chum/core";
+import type { SolanaCluster } from "./wallet-auth.js";
 
 /**
  * Re-exported so a client has one import for the protocol and the shapes it
  * carries. These are the pure core types; nothing server-only leaks through.
  */
 export type {
+  DecisionBreakdown,
+  DecisionKind,
+  DecisionSummary,
+  LargestConcentration,
+  LiquidityExposureEntry,
   PortfolioFill,
   PortfolioMark,
   PositionMark,
+  RealizedVolatility,
   RevealedPlayer,
+  RiskReport,
+  RiskReportOutcome,
+  SlippageCostBreakdown,
   Standing,
+  StormRoundState,
+  StormWindow,
   TradeSide,
 } from "@chum/core";
 
@@ -97,6 +113,8 @@ export interface PublicPlayer {
   alive: boolean;
   connected: boolean;
   isHost: boolean;
+  /** Verified Solana devnet wallet public key (base58), or null for guest/bot seats. */
+  wallet?: string | null;
 }
 
 /** A price mark, identical for every player. Never includes holdings. */
@@ -109,7 +127,16 @@ export interface PublicPriceMark {
   markAgeMs: number;
   /** True when the pool had no swap for this minute and the last close is held. */
   holding: boolean;
+  /** Underlying Coingecko reserve snapshot before any storm contraction. */
+  baseLiquidityUsd: number;
+  /** Effective pool liquidity for this round (scaled down during a storm). */
   liquidityUsd: number;
+  /** Recent 24h-equivalent realized volatility (%) from Coingecko OHLCV, or null while warming up. */
+  realizedVolatilityPct: number | null;
+  /** Number of candle-to-candle log returns in `realizedVolatilityPct`. */
+  volatilitySampleCount: number;
+  /** Seeded volatility storm state for this round. */
+  storm: StormRoundState;
   source: string;
 }
 
@@ -151,6 +178,10 @@ export interface PublicRoomState {
   /** Rounds at which a cut settles. Public: the round timer shows the next one. */
   cutRounds: number[];
   tickMs: number;
+  /** Seed used for deterministic storm scheduling. */
+  stormSeed: string;
+  /** Storms triggered so far (up to the current round); future storms stay hidden. */
+  stormsTriggered: StormWindow[];
   scenario: PublicScenarioSummary;
   token: PublicTokenSummary;
   attribution: string;
@@ -167,8 +198,12 @@ export interface PrivateSeat {
   connected: boolean;
   cashUsd: number;
   fillCount: number;
+  /** Verified Solana devnet wallet tied to this session, if signed in. */
+  wallet?: string | null;
   /** Null before the first price mark exists. */
   portfolio: PortfolioMark | null;
+  /** Private post-game risk report once eliminated or the room finishes. */
+  riskReport?: RiskReport | null;
 }
 
 export interface PublicRoomSummary {
@@ -195,11 +230,23 @@ export type ClientMessage =
   | { type: "ping" }
   | { type: "list_rooms" }
   | { type: "set_name"; displayName: string }
+  | AuthWalletMessage
+  | { type: "clear_wallet" }
   | CreateRoomMessage
   | JoinRoomMessage
   | { type: "leave_room" }
   | { type: "start_game" }
   | PlaceOrderMessage;
+
+export interface AuthWalletMessage {
+  type: "auth_wallet";
+  /** Base58 Solana public key. */
+  wallet: string;
+  /** Base64 Ed25519 signature over `formatWalletAuthMessage(...)`. */
+  signature: string;
+  /** ISO timestamp included in the signed challenge. */
+  issuedAt: string;
+}
 
 export interface CreateRoomMessage {
   type: "create_room";
@@ -239,6 +286,7 @@ export type ClientMessageType = ClientMessage["type"];
 
 export type ServerMessage =
   | WelcomeMessage
+  | WalletAuthedMessage
   | { type: "room_list"; rooms: PublicRoomSummary[]; serverTime: string }
   | { type: "room_state"; room: PublicRoomState; serverTime: string }
   | {
@@ -277,6 +325,7 @@ export type ServerMessage =
     }
   | CutMessage
   | GameOverMessage
+  | RiskReportMessage
   | { type: "player_joined"; roomId: string; player: PublicPlayer; serverTime: string }
   | {
       type: "player_left";
@@ -297,11 +346,22 @@ export interface WelcomeMessage {
   playerId: string;
   /** Present this with `playerId` to resume a seat after a reconnect. */
   sessionToken: string;
+  /** Single-use server nonce bound to this connection for `auth_wallet`. */
+  authNonce: string;
+  solanaCluster: SolanaCluster;
   projectName: string;
   attribution: string;
   /** Scenarios a client may open a room for. */
   scenarios: PublicScenarioSummary[];
   limits: { minPlayers: number; maxPlayers: number; maxRooms: number };
+}
+
+export interface WalletAuthedMessage {
+  type: "wallet_authed";
+  playerId: string;
+  wallet: string | null;
+  cluster: SolanaCluster;
+  serverTime: string;
 }
 
 /** A player revealed by a cut, with the name the room already shows. */
@@ -340,6 +400,14 @@ export interface GameOverMessage {
   serverTime: string;
 }
 
+/** Private post-game risk report (spec 6.6). Sent to one player only. */
+export interface RiskReportMessage {
+  type: "risk_report";
+  roomId: string;
+  report: RiskReport;
+  serverTime: string;
+}
+
 export type ServerMessageType = ServerMessage["type"];
 
 export type ServerErrorCode =
@@ -358,6 +426,7 @@ export type ServerErrorCode =
   | "UNKNOWN_TOKEN"
   | "UNKNOWN_SCENARIO"
   | "TOO_MANY_ROOMS"
+  | "AUTH_FAILED"
   | "INTERNAL_ERROR";
 
 /**
@@ -370,6 +439,8 @@ export const PRIVATE_SERVER_MESSAGE_TYPES = [
   "portfolio",
   "order_ack",
   "order_rejected",
+  "wallet_authed",
+  "risk_report",
 ] as const;
 
 export type PrivateServerMessage = Extract<

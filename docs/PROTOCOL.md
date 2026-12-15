@@ -29,6 +29,8 @@ rejected. HTTP is only `GET /health` (and a small `GET /` banner).
 | `ping` | — | Answered with `pong`. |
 | `list_rooms` | — | Answered with `room_list`. |
 | `set_name` | `displayName` | 1–24 chars after cleaning; unique inside a room. |
+| `auth_wallet` | `wallet`, `signature`, `issuedAt` | Verifies Ed25519 signature over `formatWalletAuthMessage` (`devnet` only) and ties the session to `wallet`. |
+| `clear_wallet` | — | Detaches the verified wallet from the connection (and lobby seat). |
 | `create_room` | `scenarioId`, `displayName?`, `maxPlayers?` | `maxPlayers` 2–16. The creator is host and first seat. |
 | `join_room` | `roomId`, `displayName?`, `resume?` | `roomId` is upper-cased. `resume = { playerId, sessionToken }` reattaches a seat. |
 | `leave_room` | — | Lobby: frees the seat. Mid-game: forfeit, book stays hidden. |
@@ -42,7 +44,8 @@ Limits are exported from `parse.ts`: `MAX_DISPLAY_NAME_LENGTH = 24`, `MAX_ORDER_
 
 | `type` | Audience | Meaning |
 | --- | --- | --- |
-| `welcome` | one socket | Protocol version, connection `playerId`, resume `sessionToken`, scenarios, limits. |
+| `welcome` | one socket | Protocol version, connection `playerId`, resume `sessionToken`, `authNonce`, `solanaCluster`, scenarios, limits. |
+| `wallet_authed` | **one socket** | Confirms the verified devnet `wallet` (or `null` after `clear_wallet`) bound to the session. |
 | `pong` | one socket | `ping` reply. |
 | `room_list` | one socket | Lobby index (`PublicRoomSummary[]`). |
 | `room_state` | **one socket** | `PublicRoomState` plus `you: PrivateSeat` for that socket only. |
@@ -58,7 +61,7 @@ Limits are exported from `parse.ts`: `MAX_DISPLAY_NAME_LENGTH = 24`, `MAX_ORDER_
 
 `cut.standings` includes the players being eliminated (ranked at the cut). `cut.revealed` contains
 only them; survivors stay hidden. `PRIVATE_SERVER_MESSAGE_TYPES` covers `room_state`, `portfolio`,
-`order_ack` and `order_rejected` — the frames the server must build per socket, never broadcast.
+`order_ack`, `order_rejected` and `wallet_authed` — the frames the server must build per socket, never broadcast.
 
 ## Reconnect
 
@@ -77,7 +80,7 @@ guess cannot steal a seat.
 
 `INVALID_MESSAGE`, `UNKNOWN_TYPE`, `INVALID_FIELD`, `NOT_IN_ROOM`, `ALREADY_IN_ROOM`,
 `ROOM_NOT_FOUND`, `ROOM_FULL`, `ROOM_STARTED`, `NOT_HOST`, `NOT_ENOUGH_PLAYERS`,
-`GAME_NOT_RUNNING`, `ELIMINATED`, `UNKNOWN_TOKEN`, `UNKNOWN_SCENARIO`, `TOO_MANY_ROOMS`,
+`GAME_NOT_RUNNING`, `ELIMINATED`, `UNKNOWN_TOKEN`, `UNKNOWN_SCENARIO`, `TOO_MANY_ROOMS`, `AUTH_FAILED`,
 `INTERNAL_ERROR`.
 
 ## Round and cut schedule

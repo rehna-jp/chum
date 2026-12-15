@@ -303,6 +303,8 @@ test("the cut settles at the price players could trade at, not the next one", ()
     tick();
     room.drainEvents();
   }
+  const closingLiquidityUsd =
+    room.snapshot().round?.mark.liquidityUsd ?? scenario.token.liquidityUsd;
   tick(); // settles the round that just ended: `firstCut`
 
   const cut = messagesOf(room, "cut")[0];
@@ -318,7 +320,7 @@ test("the cut settles at the price players could trade at, not the next one", ()
     (quoteExit(fill.units, {
       mint,
       midPrice: closing.priceUsd,
-      liquidityUsd: scenario.token.liquidityUsd,
+      liquidityUsd: closingLiquidityUsd,
     })?.exitValueUsd ?? 0);
 
   const standings = cut["standings"] as Array<{ playerId: string; equityUsd: number }>;
@@ -469,4 +471,111 @@ test("the room snapshot always carries the replay disclosure and attribution", (
   assert.match(snapshot.scenario.disclosure, /reserve snapshot/i);
   assert.equal(snapshot.attribution, COINGECKO_ATTRIBUTION);
   assert.equal(snapshot.you?.playerId, "p1");
+  assert.equal(snapshot.you?.riskReport, null);
+});
+
+test("post-game risk reports match frozen cut marks for eliminated players and final marks for winners", () => {
+  const { room, tick } = harness(4, { maxWinners: 1, cutCount: 1 });
+  assert.equal(room.placeOrder({ playerId: "p1", mint, side: "buy", sizeUsd: 5_000 }).ok, true);
+  assert.equal(room.placeOrder({ playerId: "p2", mint, side: "buy", sizeUsd: 1_500 }).ok, true);
+  room.drainEvents();
+
+  let p1CutEquity: number | null = null;
+  for (let guard = 0; guard < 200 && room.status === "running"; guard += 1) {
+    tick();
+    for (const event of room.drainEvents()) {
+      if (event.audience === "room" && event.message.type === "cut") {
+        const p1Rev = event.message.revealed.find((player) => player.playerId === "p1");
+        if (p1Rev) p1CutEquity = p1Rev.equityUsd;
+      }
+    }
+  }
+
+  assert.equal(room.status, "finished");
+  const snapP1 = room.snapshot("p1");
+  const snapP3 = room.snapshot("p3");
+
+  assert.ok(snapP1.you?.riskReport, "eliminated player gets a risk report");
+  assert.ok(snapP3.you?.riskReport, "winner gets a risk report");
+  assert.equal(snapP1.you.riskReport.playerId, "p1");
+  assert.ok(snapP1.you.riskReport.slippage.totalSlippageUsd > 0);
+  assert.ok(snapP1.you.riskReport.largestConcentration.peakConcentrationPct > 0);
+  assert.ok(snapP1.you.riskReport.liquidityExposure.length === 1);
+  if (p1CutEquity !== null) {
+    assert.equal(snapP1.you.riskReport.finalEquityUsd, p1CutEquity);
+  }
+  // p3 placed no trades -> 0 slippage, cash takeaway
+  assert.equal(snapP3.you.riskReport.fillCount, 0);
+  assert.equal(snapP3.you.riskReport.slippage.totalSlippageUsd, 0);
+  assert.match(snapP3.you.riskReport.takeaway, /No trades placed/);
+});
+
+test("volatility storms reduce effective liquidity, raise slippage, never alter prices, and stay seeded", () => {
+  const { room, tick } = harness(4, { maxWinners: 1 });
+  room.drainEvents();
+
+  let calmSample: { round: number; liquidityUsd: number; priceUsd: number } | null = null;
+  let stormSample: {
+    round: number;
+    liquidityUsd: number;
+    baseLiquidityUsd: number;
+    multiplier: number;
+    volatilityPct: number;
+    priceUsd: number;
+  } | null = null;
+  let postStormLiquidityUsd: number | null = null;
+
+  for (let guard = 0; guard < 100 && room.status === "running"; guard += 1) {
+    const snap = room.snapshot();
+    const mark = snap.round?.mark;
+    assert.ok(mark);
+
+    // Every round's price must equal the exact historical Coingecko candle close
+    assert.equal(mark.priceUsd, room.playback.at(room.round - 1).priceUsd);
+
+    // Future storms are never leaked in snapshot.stormsTriggered
+    for (const triggered of snap.stormsTriggered) {
+      assert.ok(triggered.triggerRound <= room.round);
+    }
+
+    if (!mark.storm.active && room.round === 1) {
+      calmSample = { round: room.round, liquidityUsd: mark.liquidityUsd, priceUsd: mark.priceUsd };
+      assert.equal(mark.realizedVolatilityPct, null, "round 1 has no trailing OHLCV returns yet");
+    }
+
+    if (mark.storm.active && stormSample === null) {
+      assert.ok(mark.storm.liquidityMultiplier > 0 && mark.storm.liquidityMultiplier < 1);
+      assert.ok(mark.storm.triggeredByVolatilityPct !== null && mark.storm.triggeredByVolatilityPct > 0);
+      assert.ok(mark.realizedVolatilityPct !== null && mark.realizedVolatilityPct > 0);
+      assert.equal(mark.liquidityUsd, mark.baseLiquidityUsd * mark.storm.liquidityMultiplier);
+      stormSample = {
+        round: room.round,
+        liquidityUsd: mark.liquidityUsd,
+        baseLiquidityUsd: mark.baseLiquidityUsd,
+        multiplier: mark.storm.liquidityMultiplier,
+        volatilityPct: mark.storm.triggeredByVolatilityPct,
+        priceUsd: mark.priceUsd,
+      };
+
+      // A fill during a storm pays higher slippage and uses the storm-reduced liquidity
+      const stormBuy = room.placeOrder({ playerId: "p2", mint, side: "buy", sizeUsd: 500 });
+      assert.equal(stormBuy.ok, true);
+      if (stormBuy.ok) {
+        assert.equal(stormBuy.fill.liquidityUsd, mark.liquidityUsd);
+        const calmSlipPct = (500 / (mark.baseLiquidityUsd / 2)) * 100;
+        assert.ok(stormBuy.fill.slippagePct > calmSlipPct, "storm raises slippage");
+      }
+    } else if (stormSample !== null && !mark.storm.active && postStormLiquidityUsd === null) {
+      postStormLiquidityUsd = mark.liquidityUsd;
+    }
+
+    tick();
+    room.drainEvents();
+  }
+
+  assert.ok(calmSample !== null);
+  assert.ok(stormSample !== null, "a full 38-round replay triggers at least one seeded storm");
+  if (postStormLiquidityUsd !== null) {
+    assert.equal(postStormLiquidityUsd, scenario.token.liquidityUsd, "liquidity recovers after storm ends");
+  }
 });

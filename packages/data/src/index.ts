@@ -48,6 +48,19 @@ export {
   type ReplayScenarioFile,
   type ReplayStats,
 } from "./replay.js";
+export {
+  MARKET_DIR,
+  MARKET_ENDPOINTS,
+  MARKET_SCHEMA_VERSION,
+  MARKET_SNAPSHOT_FILE,
+  loadMarketSnapshot,
+  parseMarketSnapshot,
+  validateCandles,
+  type MarketChart,
+  type MarketPrice,
+  type MarketSnapshot,
+  type MarketTokenMarket,
+} from "./market.js";
 export { DATA_SOURCE_COINGECKO, SOLANA_NETWORK_ID } from "./constants.js";
 export { loadEnvFile, REPO_ROOT, requireApiKey } from "./env.js";
 export {

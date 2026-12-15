@@ -9,9 +9,11 @@ import { test } from "node:test";
 import {
   CLIENT_MESSAGE_TYPES,
   PROTOCOL_VERSION,
+  SOLANA_CLUSTER,
   cleanDisplayName,
   decodeServerMessage,
   encodeMessage,
+  formatWalletAuthMessage,
   isPrivateServerMessage,
   parseClientMessage,
   parseClientMessageJson,
@@ -62,7 +64,31 @@ test("every documented client message type parses", () => {
   });
   assert.equal(order.type === "place_order" && order.sizeUsd, 1000);
 
-  assert.equal(CLIENT_MESSAGE_TYPES.length, 8);
+  const auth = ok({
+    type: "auth_wallet",
+    wallet: "11111111111111111111111111111111",
+    signature: "AAAAAAAAAAAAAAAAAAAAAA==",
+    issuedAt: "2026-12-14T04:00:00.000Z",
+  });
+  assert.equal(auth.type, "auth_wallet");
+  assert.deepEqual(ok({ type: "clear_wallet" }), { type: "clear_wallet" });
+
+  assert.equal(CLIENT_MESSAGE_TYPES.length, 10);
+});
+
+test("auth_wallet rejects invalid fields and formats canonical devnet challenge", () => {
+  assert.equal(rejected({ type: "auth_wallet", wallet: "short", signature: "abc", issuedAt: "2026-12-14T00:00:00Z" }).code, "INVALID_FIELD");
+  assert.equal(rejected({ type: "auth_wallet", wallet: "11111111111111111111111111111111", signature: "A".repeat(20), issuedAt: "not-a-date" }).code, "INVALID_FIELD");
+  const challenge = formatWalletAuthMessage({
+    projectName: "Chum",
+    cluster: SOLANA_CLUSTER,
+    playerId: "p1",
+    wallet: "11111111111111111111111111111111",
+    nonce: "nonce123",
+    issuedAt: "2026-12-14T04:00:00.000Z",
+  });
+  assert.match(challenge, /Chum \(devnet\)/);
+  assert.match(challenge, /Nonce: nonce123/);
 });
 
 test("unknown types and non-objects are rejected with a readable reason", () => {
@@ -157,6 +183,8 @@ test("private message types are identifiable so routing can be asserted", () => 
   assert.equal(isPrivateServerMessage({ type: "portfolio" } as ServerMessage), true);
   assert.equal(isPrivateServerMessage({ type: "order_ack" } as ServerMessage), true);
   assert.equal(isPrivateServerMessage({ type: "order_rejected" } as ServerMessage), true);
+  assert.equal(isPrivateServerMessage({ type: "wallet_authed" } as ServerMessage), true);
+  assert.equal(isPrivateServerMessage({ type: "risk_report" } as ServerMessage), true);
   assert.equal(isPrivateServerMessage({ type: "round_started" } as ServerMessage), false);
   assert.equal(isPrivateServerMessage({ type: "cut" } as ServerMessage), false);
 });

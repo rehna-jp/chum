@@ -1,3 +1,4 @@
+import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FileCache, MemoryCache, TieredCache, type Cache } from "./cache.js";
 import { SOLANA_NETWORK_ID } from "./constants.js";
@@ -90,7 +91,7 @@ export interface CallOptions {
   signal?: AbortSignal | undefined;
 }
 
-const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const REPO_ROOT = `${resolve(dirname(fileURLToPath(import.meta.url)), "../../..")}${sep}`;
 
 export function defaultCacheDir(): string {
   return process.env["COINGECKO_CACHE_DIR"] ?? `${REPO_ROOT}.cache/coingecko`;

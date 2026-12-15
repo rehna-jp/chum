@@ -7,16 +7,16 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 - [x] Fill engine + unit tests
 - [x] Basket builder + reject reasons
 - [x] Game loop + cuts (server: rooms, round timer, hidden positions, core-driven cuts)
-- [ ] Replay mode (2 scenarios) — server + bots done; web UI pending
-- [ ] Post-game risk report
-- [ ] Wallet sign-in
-- [ ] Attribution in UI
+- [x] Replay mode (2 scenarios) — data, playback, server, bots, and /play web room UI
+- [x] Post-game risk report (core engine, private server delivery, and web report UI with assumptions)
+- [x] Wallet sign-in (Phantom / Solflare on devnet, server-verified Ed25519 challenge)
+- [x] Attribution in UI (basket, token view, chart, trade ticket, fill receipt, replay room, footer)
 - [ ] README (setup, .env.example, Coingecko section, Solana section, screenshots, 1 Dec statement)
 - [ ] Demo video (3 min max)
 
 ## Should
 - [ ] Live mode with polled prices
-- [ ] Storms
+- [ ] Storms — core engine + server integration done; room UI reveal pending
 - [ ] On-chain mint/freeze authority check
 - [ ] Memo receipt on devnet
 
@@ -27,6 +27,173 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 
 ## Log
 (newest first)
+
+### 2026-12-15 — Volatility storms (core engine + server integration, Should-tier groundwork)
+
+Done:
+- **Core (`packages/core/src/storms.ts`, `index.ts`)**: pure `computeRealizedVolatility`
+  (trailing Coingecko OHLCV log returns, returns `null` until enough samples exist so early rounds
+  never invent volatility), `computeStormIntensity` mapping volatility to a liquidity multiplier
+  clamped to `[0.25, 0.70]`, `buildStormSchedule` (seeded, cooldown-spaced windows so triggers are
+  reproducible) and `evaluateStormRound` (per-round active/multiplier/rounds-remaining state).
+  Storms only scale effective pool liquidity down — they never change the traded price.
+- **Protocol (`packages/protocol/src/messages.ts`)**: `PublicPriceMark` now carries
+  `baseLiquidityUsd`, effective `liquidityUsd`, `realizedVolatilityPct`, `volatilitySampleCount`
+  and the seeded `storm` state; `PublicRoomState` exposes `stormSeed` and only the
+  `stormsTriggered` windows that have already fired (future storms stay hidden).
+- **Server (`apps/server/src/room.ts`)**: builds the storm schedule per room (seed
+  `${roomId}:${scenarioId}`, default on), applies the multiplier to every mark/tick, records each
+  survivor mark into `markHistory` for the risk report, and emits volatility + storm state on
+  `round_started` / `room_state`.
+- **Tests**: `packages/core/test/storms.test.ts` covers volatility `null`-until-warm, monotonic
+  intensity, deterministic seeded scheduling, cooldown spacing and the multiplier clamp.
+- **Verification**: `npm test` passes **170 tests** (85 core + 40 data + 10 protocol + 29 server +
+  6 web); `npm run typecheck` clean across all 5 workspaces; `next build` compiles `/`, `/play`,
+  `/token/[mint]`.
+
+Todo: render storms and the volatility figure that triggered them in the room UI (chart band,
+countdown badge, liquidity-contraction note on the trade ticket).
+
+### 2026-12-14 — Post-game risk report (spec 6.6)
+
+Done:
+- **Core risk report (`packages/core/src/risk-report.ts`, `index.ts`)**:
+  added pure `buildRiskReport` computing all spec 6.6 metrics per player with explicit `assumption`
+  text attached beside every figure:
+  - **Total slippage cost** (`executedSlippageUsd` across fills + `liquidationSlippageUsd` on open
+    positions, in USD and % of starting bankroll, with swap fees itemized separately).
+  - **Largest concentration & token liquidity** (peak share of exit-valued portfolio equity across
+    round marks and post-fill states so closed positions still report peak exposure, plus pool
+    `liquidityUsd` and `open_at_end` / `peak_during_game` / `none` basis).
+  - **Liquidity-adjusted exposure** (per-position peak and final pool share `midValueUsd / liquidityUsd`,
+    final exit slippage, and `open` / `closed` / `unpriceable` status).
+  - **Best and worst decision** (every `realized_sell` fill by `realizedPnlUsd` and every remaining
+    `marked_position` by `unrealizedPnlUsd`, reconciling `totalRealizedPnlUsd + totalMarkedPnlUsd`
+    to total PnL).
+  - **One plain-language takeaway** grounded in the player's actual slippage, pool share,
+    concentration, and outcome.
+  - Added 6 unit tests in `packages/core/test/risk-report.test.ts` (core suite now 80 tests).
+- **Protocol & server (`packages/protocol/src/messages.ts`, `parse.ts`, `apps/server/src/room.ts`)**:
+  added private `risk_report` message to `PRIVATE_SERVER_MESSAGE_TYPES` and optional `riskReport` on
+  `PrivateSeat`. `Room` records `markHistory` while active, builds each player's `RiskReport` from
+  their frozen cut mark (when eliminated/forfeited) or final round mark (when surviving/winning),
+  and sends `risk_report` privately at game end. Updated `hidden.test.ts`, `room.test.ts`,
+  `server.test.ts`, and `parse.test.ts` to verify private routing and frozen-mark parity.
+- **Web UI (`apps/web/src/components/room/RiskReportPanel.tsx`, `WinnerScreen.tsx`, `PlayArena.tsx`, `room-state.ts`)**:
+  wired `risk_report` and `room_state.you.riskReport` into the room state reducer (1 new test in
+  `apps/web/test/room-state.test.ts`) and rendered the post-game risk report on `WinnerScreen` with
+  the takeaway callout, CoinGecko attribution, and every assumption displayed beside its number.
+- **Verification**: all 5 workspaces typechecked cleanly (`tsc --noEmit`); **164 tests** pass
+  (80 core + 40 data + 10 protocol + 28 server + 6 web); `next build --webpack apps/web` compiled
+  `/`, `/play`, and `/token/[mint]`.
+
+Next: README + demo video, then Should-tier items (storms, on-chain mint/freeze check, devnet memo receipt).
+
+### 2026-12-14 — Solana wallet sign-in (Phantom / Solflare, devnet only)
+
+Done:
+- **Protocol challenge (`packages/protocol/src/wallet-auth.ts`, `messages.ts`, `parse.ts`)**:
+  added `SOLANA_CLUSTER = "devnet"`, canonical `formatWalletAuthMessage`, `welcome.authNonce` +
+  `welcome.solanaCluster`, `auth_wallet` (`wallet`, `signature`, `issuedAt`), `clear_wallet`,
+  `wallet_authed` (private per-socket), and optional `wallet` on `PublicPlayer` and `PrivateSeat`.
+  Added validation + unit tests in `packages/protocol/test/parse.test.ts`.
+- **Server verification (`apps/server/src/wallet-auth.ts`, `server.ts`, `room.ts`)**:
+  installed `@solana/web3.js` and `tweetnacl` in `@chum/server`. `verifyWalletAuthSignature` parses the
+  base58 `PublicKey`, enforces a 10-minute timestamp skew window, reconstructs the canonical devnet
+  challenge with the connection's single-use `authNonce` + `playerId`, and verifies the Ed25519
+  detached signature (`nacl.sign.detached.verify`). Successful verification binds `walletAddress` to
+  the session and seat (including across `join_room.resume`) and rotates `authNonce` so replays fail.
+  No private keys ever exist on the server. 3 new unit & WebSocket integration tests in
+  `apps/server/test/wallet-auth.test.ts`.
+- **Web wallet adapter (`apps/web/src/components/SolanaWalletProvider.tsx`, `WalletButton.tsx`, `WalletAuthCard.tsx`)**:
+  installed `@solana/wallet-adapter-base`, `@solana/wallet-adapter-react`,
+  `@solana/wallet-adapter-phantom`, `@solana/wallet-adapter-solflare`, and `@solana/web3.js` in `@chum/web`.
+  Wrapped the app in devnet-only `ConnectionProvider` + `WalletProvider`, added a header `Devnet` wallet
+  picker modal (Phantom, Solflare), and added `WalletAuthCard` in `/play` (room browser & waiting
+  lobby) so players sign the server challenge off-chain and see verified devnet wallet badges in the
+  lobby roster, leaderboard, and winner podium.
+- **Verification**: `npm run typecheck` clean across all 5 workspaces; `npm test` passes **156 tests**
+  (74 core + 40 data + 10 protocol + 27 server + 5 web); `next build --webpack apps/web` compiled
+  `/`, `/play`, and `/token/[mint]`; SSR smoke check on `/` and `/play` returned HTTP 200.
+
+Next: post-game risk report (spec 6.6).
+
+### 2026-12-14 — Multiplayer Replay room UI over WebSocket (`/play`)
+
+Done:
+- **WebSocket client & reducer (`apps/web/src/lib/room-state.ts`, `useRoomSocket.ts`)**:
+  connects to `apps/server` (`NEXT_PUBLIC_WS_URL`, default `ws://127.0.0.1:8787`), decodes frames with
+  `decodeServerMessage` from `@chum/protocol`, syncs server clock offset for countdown accuracy,
+  records per-round `markHistory`, tracks `fills` / `lastReceipt`, `cutHistory`, `activeReveal`, and
+  persists `{ roomId, playerId, sessionToken }` in `sessionStorage` so refreshing/reconnecting resumes
+  the player's seat cleanly.
+- **Lobby & Waiting room (`apps/web/src/components/room/LobbyView.tsx`)**:
+  create rooms for either Replay scenario (`PONKE` crash or `USELESS` pump) with display name and max
+  players, join by room code or from the auto-refreshing active rooms list, edit display name (`set_name`),
+  inspect room rules & scenario disclosure, and start the game as host (`start_game`). Shows an honest
+  offline prompt when the server is unreachable.
+- **Live round, countdown & chart (`RoundCountdown.tsx`, `RoomChart.tsx`, `RoomTradeTicket.tsx`)**:
+  countdown timer synced to `roundEndsAt` with final-1.5s and cut-round highlights, 24h Replay progress
+  bar, gap-held indicator when `mark.holding` is true, SVG chart of observed round marks with cut lines
+  and fill markers, and live paper trade ticket using `priceFill` from `@chum/core` for pre-confirm
+  fill preview before sending `place_order` and displaying server-confirmed `order_ack` receipts.
+- **Own portfolio (`PortfolioPanel.tsx`)**:
+  side-by-side **Mid value (display only)** vs **Exit value (ranked)** showing exact liquidation cost
+  (slippage + fees), cash balance, unrealized PnL, pool liquidity share, and frozen-book status when cut.
+- **Hidden-position leaderboard & Elimination reveal (`LeaderboardPanel.tsx`, `EliminationRevealModal.tsx`)**:
+  survivors' positions remain hidden (`Positions hidden until cut`) while ranked standings update at each
+  cut; each `cut` with eliminated players opens a staggered animated reveal showing eliminated players
+  worst-first (`exitOrder`), their frozen equity, liquidation cost, and unsealed positions, plus an
+  expandable archive in the leaderboard.
+- **Winner screen (`WinnerScreen.tsx`)**:
+  1–3 winner podium ranked on exit value, personal outcome & total slippage/fees paid, surviving standings,
+  eliminated players with expandable revealed books, scenario recap, and CoinGecko attribution.
+- **Navigation & tests**: added `Play room` in `SiteHeader.tsx`, hero/replay CTAs on `/` and `/token/[mint]`,
+  wired `@chum/protocol` in `apps/web/package.json` and `next.config.ts`, added keyframe reveal animations
+  in `globals.css`, and added 4 state-reducer unit tests in `apps/web/test/room-state.test.ts`.
+- **Verification**: `npm run typecheck` clean across all 5 workspaces; `npm test` passes **151 tests**
+  (74 core + 40 data + 9 protocol + 24 server + 4 web); `next build --webpack apps/web` compiled `/`,
+  `/play`, and `/token/[mint]`; SSR smoke check on `/play` returned HTTP 200 with attribution.
+
+Next: post-game risk report (spec 6.6) and Solana wallet sign-in (spec 6.7).
+
+### 2026-12-14 — Web screens: basket panel, token chart, trade ticket & fill receipt
+
+Done:
+- **Market snapshot (`packages/data/src/market.ts`, `scripts/build-market.ts`, `data/market/latest.json`)**:
+  committed snapshot of real CoinGecko data (`12` candidates: `8` admitted, `4` rejected, `targetMet: true`,
+  plus token prices and hourly pool OHLCV candles) so `apps/web` renders real numbers offline without
+  exposing the Pro key to the browser. `parseMarketSnapshot` / `validateCandles` fail closed on missing
+  attribution or malformed candles (5 tests in `packages/data/test/market.test.ts`).
+- **Home & Basket panel (`apps/web/src/app/page.tsx`, `src/components/BasketPanel.tsx`)**:
+  shows snapshot counts, active filter rules, filterable candidate table (`All`, `Admitted`, `Rejected`),
+  `PASS` / `FAIL` badges, liquidity, pool age, top-10 holder concentration, mint/freeze/honeypot status,
+  and every rejection reason (with actual vs limit) and warning, plus links to both cached Replay scenarios
+  and the method/assumptions section.
+- **Token view & Price chart (`apps/web/src/app/token/[mint]/page.tsx`, `src/components/PriceChart.tsx`)**:
+  works for both market snapshot candidates and Replay scenarios (`PONKE`, `USELESS`). Renders an interactive
+  SVG close-price + volume chart with hover inspection, honest error fallback when candles are missing,
+  security/scenario facts, failure/warning breakdowns, disclosures, and fetch timestamps.
+- **Trade ticket & Fill receipt (`apps/web/src/components/TradeTicket.tsx`)**:
+  live preview powered by `priceFill` from `@chum/core` **before** confirming — shows mid price,
+  effective price, slippage (% and USD), fee (0.30% and USD), pool liquidity used, 5% position cap, units,
+  total USD, liquidity share, and player-facing rejections (e.g. `POSITION_CAP` or missing mark/liquidity).
+  Confirming displays a full paper fill receipt with provenance and timestamp.
+- **CoinGecko attribution (`apps/web/src/components/Attribution.tsx`, `SiteFooter.tsx`)**:
+  `Data provided by CoinGecko` (`COINGECKO_ATTRIBUTION` from `@chum/core`) shown on the home snapshot,
+  basket panel, method panel, token chart, token/scenario facts, trade ticket, fill receipt, and footer.
+- **Fixes & wiring**: fixed `noUncheckedIndexedAccess` tuple check in `packages/data/src/market.ts`,
+  replaced `new URL("../../../", import.meta.url)` in `packages/data/src/env.ts` and `client.ts` so Next
+  bundling resolves cleanly, moved `@chum/data` to `serverExternalPackages` in `apps/web/next.config.ts`,
+  added missing `Link` import in `BasketPanel.tsx`, aligned `ScenarioView.changePct` and nullable
+  `isHoneypot` types across `types.ts`/`data.ts`/`format.ts`, fixed Tailwind v4 `.btn` `@apply` in
+  `globals.css`, and wired root `npm run dev` to start `@chum/web`.
+- **Verification**: `npm run typecheck` clean across all 5 workspaces; `npm test` passes **147 tests**
+  (74 core + 40 data + 9 protocol + 24 server); `next build --webpack apps/web` succeeds; SSR smoke test
+  checked `/`, admitted token, rejected token, replay token (all HTTP 200 with attribution) and unknown mint (404).
+
+Next: wire the multiplayer Replay room UI (lobby, round timer, live room trade execution, hidden-position
+board, cut reveal) against `apps/server` and `packages/protocol`, then the post-game risk report.
 
 ### 2026-12-14 — WebSocket game server, shared protocol, headless bots (build order step 4 + 5)
 

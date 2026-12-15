@@ -23,6 +23,7 @@ import {
 import {
   MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
+  SOLANA_CLUSTER,
   parseClientMessageJson,
   type ServerErrorCode,
   type ServerMessage,
@@ -30,6 +31,7 @@ import {
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { Room, type RoomLimits } from "./room.js";
 import { ScenarioCatalog } from "./scenarios.js";
+import { verifyWalletAuthSignature } from "./wallet-auth.js";
 
 export interface GameServerOptions {
   port?: number;
@@ -63,6 +65,10 @@ interface Connection {
   /** Connection identity, adopted from the seat on a resume. */
   playerId: string;
   sessionToken: string;
+  /** Single-use challenge nonce for `auth_wallet`. */
+  authNonce: string;
+  /** Verified Solana devnet wallet public key (base58), or null before sign-in. */
+  walletAddress: string | null;
   roomId: string | null;
   isAlive: boolean;
   remoteAddress: string | null;
@@ -108,6 +114,7 @@ export class GameServer {
   readonly #connections = new Map<string, Connection>();
   readonly #roomSockets = new Map<string, Set<string>>();
   readonly #sessionTokens = new Map<string, string>();
+  readonly #playerWallets = new Map<string, string>();
   readonly #startedAtMs: number;
 
   #heartbeat: NodeJS.Timeout | null = null;
@@ -267,10 +274,13 @@ export class GameServer {
   #onConnection(socket: WebSocket, request: IncomingMessage): void {
     const playerId = randomUUID();
     const sessionToken = randomBytes(24).toString("base64url");
+    const authNonce = randomBytes(16).toString("hex");
     const connection: Connection = {
       socket,
       playerId,
       sessionToken,
+      authNonce,
+      walletAddress: null,
       roomId: null,
       isAlive: true,
       remoteAddress: request.socket.remoteAddress ?? null,
@@ -300,6 +310,8 @@ export class GameServer {
       serverTime: nowIso(this.#options.now),
       playerId,
       sessionToken,
+      authNonce,
+      solanaCluster: SOLANA_CLUSTER,
       projectName: PROJECT_NAME,
       attribution: COINGECKO_ATTRIBUTION,
       scenarios: this.catalog.list(),
@@ -333,11 +345,13 @@ export class GameServer {
 
     if (connection.roomId === null) {
       this.#sessionTokens.delete(connection.playerId);
+      this.#playerWallets.delete(connection.playerId);
       return;
     }
     const room = this.#rooms.get(connection.roomId);
     if (room === undefined) {
       this.#sessionTokens.delete(connection.playerId);
+      this.#playerWallets.delete(connection.playerId);
       return;
     }
 
@@ -345,6 +359,7 @@ export class GameServer {
     if (outcome === "removed") {
       this.#unbind(connection);
       this.#sessionTokens.delete(connection.playerId);
+      this.#playerWallets.delete(connection.playerId);
     }
     this.#route(room);
     this.#dropRoomIfEmpty(room);
@@ -406,6 +421,14 @@ export class GameServer {
           this.#route(room);
           return;
         }
+
+        case "auth_wallet":
+          this.#handleAuthWallet(connection, message);
+          return;
+
+        case "clear_wallet":
+          this.#handleClearWallet(connection);
+          return;
 
         case "place_order": {
           const room = this.#roomOf(connection);
@@ -492,7 +515,7 @@ export class GameServer {
     this.#rooms.set(room.id, room);
     this.#bind(connection, room);
 
-    const joined = room.join(connection.playerId, message.displayName);
+    const joined = room.join(connection.playerId, message.displayName, connection.walletAddress);
     if (!joined.ok) {
       this.#unbind(connection);
       this.#rooms.delete(room.id);
@@ -552,7 +575,7 @@ export class GameServer {
     }
 
     this.#bind(connection, room);
-    const joined = room.join(connection.playerId, message.displayName);
+    const joined = room.join(connection.playerId, message.displayName, connection.walletAddress);
     if (!joined.ok) {
       this.#unbind(connection);
       this.#sendError(connection, joined.code, joined.message);
@@ -759,6 +782,65 @@ export class GameServer {
     }
 
     connection.playerId = seatId;
+    connection.walletAddress = this.#playerWallets.get(seatId) ?? null;
     this.#connections.set(seatId, connection);
+  }
+
+  #handleAuthWallet(
+    connection: Connection,
+    message: { wallet: string; signature: string; issuedAt: string },
+  ): void {
+    const result = verifyWalletAuthSignature({
+      playerId: connection.playerId,
+      nonce: connection.authNonce,
+      wallet: message.wallet,
+      signature: message.signature,
+      issuedAt: message.issuedAt,
+      nowMs: this.#options.now(),
+    });
+    if (!result.ok) {
+      this.#sendError(connection, result.code, result.message, "auth_wallet");
+      return;
+    }
+
+    connection.walletAddress = result.wallet;
+    connection.authNonce = randomBytes(16).toString("hex");
+    this.#playerWallets.set(connection.playerId, result.wallet);
+
+    const room = this.#roomOf(connection);
+    if (room !== undefined) {
+      room.setWallet(connection.playerId, result.wallet);
+      this.#route(room);
+    }
+
+    this.#send(connection, {
+      type: "wallet_authed",
+      playerId: connection.playerId,
+      wallet: result.wallet,
+      cluster: SOLANA_CLUSTER,
+      serverTime: nowIso(this.#options.now),
+    });
+    this.#options.log(
+      `[${PROJECT_NAME}] wallet verified (${SOLANA_CLUSTER}): ${result.wallet.slice(0, 4)}…${result.wallet.slice(-4)}`,
+    );
+  }
+
+  #handleClearWallet(connection: Connection): void {
+    connection.walletAddress = null;
+    this.#playerWallets.delete(connection.playerId);
+
+    const room = this.#roomOf(connection);
+    if (room !== undefined && room.status === "lobby") {
+      room.setWallet(connection.playerId, null);
+      this.#route(room);
+    }
+
+    this.#send(connection, {
+      type: "wallet_authed",
+      playerId: connection.playerId,
+      wallet: null,
+      cluster: SOLANA_CLUSTER,
+      serverTime: nowIso(this.#options.now),
+    });
   }
 }

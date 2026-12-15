@@ -420,9 +420,9 @@ export class Bot extends EventEmitter {
     return orders.filter((order) => order.sizeUsd > 1);
   }
 
-  /** Keeps every order under the 5% pool cap with room for rounding. */
+  /** Keeps every order under the 5% pool cap (including storm-reduced liquidity). */
   #sizeFor(fraction: number): number {
-    const liquidity = this.room?.token.liquidityUsd ?? 0;
+    const liquidity = this.mark?.liquidityUsd ?? this.room?.token.liquidityUsd ?? 0;
     const cap = liquidity * 0.04;
     const wanted = this.#cash * fraction * this.#aggression;
     return Math.max(0, Math.min(wanted, cap));

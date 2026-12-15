@@ -5,11 +5,11 @@ Paper-trading battle royale on long-tail Solana tokens. **Don't be the chum.**
 Built for the Coingecko Long Tail hackathon, **Trading & Financial Markets** track. Every price,
 fill and result comes from real Coingecko data. All money is paper.
 
-> Status: build order steps 1–5 plus the game server are done — the Coingecko client (cache,
-> rate limits, provenance), the pure fill engine with unit tests, the basket builder that rejects
-> tokens with a visible reason, portfolio marking/cuts, two cached Replay scenarios with a
-> deterministic tick playback engine, and a WebSocket room server with hidden positions, a round
-> timer, core-driven cuts and a headless bot table. The frontend is next (see `docs/PROGRESS.md`).
+> Status: build order steps 1–6 (Coingecko client, fill engine, basket filter, WebSocket game
+> server + bots, basket/token/trade-ticket screens, multiplayer `/play` Replay room UI, devnet
+> Solana wallet sign-in and the post-game risk report) are done. Volatility storms ship in the
+> game core and server (seeded schedule, volatility-scaled liquidity) with the UI reveal still to
+> come; README polish and the demo video remain (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -33,12 +33,13 @@ never printed or included in logs, URLs or error messages.
 | `npm run basket` | Build a basket from live data; prints every candidate and why it failed |
 | `npm run replay:build` | Fetch the two approved Replay windows from Coingecko and cache them in `data/replays/` |
 | `npm run replay:play` | Print a cached scenario tick by tick at accelerated speed |
+| `npm run market:snapshot` | Build `data/market/latest.json` (basket report + prices + hourly candles) for `apps/web` |
 | `npm run dev:server` | Build the packages, then run the WebSocket game server |
 | `npm run bots` | Play a full game headlessly against a running server |
-| `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, Replay playback, protocol validation, room invariants, real-socket game |
+| `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, market snapshot, Replay playback, protocol validation, room invariants, real-socket game |
 | `npm run typecheck` | Build, then TypeScript across all workspaces |
 | `npm run build` | Compile `packages/core`, `packages/data`, `packages/protocol`, `apps/server` |
-| `npm run dev` | Not wired yet — the web app is the remaining app |
+| `npm run dev` | Build `@chum/core` and `@chum/data`, then start the Next.js web app |
 
 Useful flags for the smoke test:
 
@@ -85,11 +86,12 @@ npm run bots -- --players 6 --scenario useless-pump-2026-09-03 --verbose
 ## Layout
 
 ```
-apps/web/        Next.js frontend (not scaffolded yet)
+apps/web/        Next.js frontend: basket panel, token chart, trade ticket & fill receipt
 apps/server/     WebSocket game server: rooms, tick loop, fills, cuts, headless bots
 packages/core/   project constants, fill engine, marking, standings, Replay playback (pure)
-packages/data/   Coingecko client, cache, normalizers, basket builder, Replay loader, scripts
+packages/data/   Coingecko client, cache, normalizers, basket builder, market snapshot, Replay loader, scripts
 packages/protocol/  shared wire types + runtime validation (client <-> server)
+data/market/     committed live market snapshot JSON for the web UI
 data/replays/    cached Replay scenarios: 2 real windows, JSON
 docs/            SPEC, PROTOCOL, PROGRESS, screenshots
 ```
@@ -132,6 +134,10 @@ How the data layer behaves:
 - **Rate limits.** Requests are spaced 150 ms apart (500 RPM on the Analyst plan). `429` and `5xx`
   are retried with `Retry-After` when present, otherwise exponential backoff with jitter, capped at
   3 retries. `401/403/404` fail fast with the Coingecko `error_code` in the message.
+- **Market snapshot.** `npm run market:snapshot` builds `data/market/latest.json` from the basket
+  report, `/onchain/simple/networks/{network}/token_price/{addresses}`, and hourly pool OHLCV.
+  `apps/web` reads that validated snapshot server-side, so the Pro key never reaches the browser and
+  every number keeps its fetch timestamp.
 - **Attribution.** `Data provided by CoinGecko` is shown wherever Coingecko data appears; the
   constant lives in `packages/core/src/config.ts`.
 
@@ -273,14 +279,20 @@ flags and the module layout.
 
 ## How Solana is used
 
-Mint and freeze authority status currently comes from Coingecko's token info (`mint_authority`,
-`freeze_authority`) and is one of the basket checks — active or unknown authority rejects a token.
-The Solana network id `solana` used by those calls is confirmed by the API's own resource ids
-(`solana_<mint>`).
+- **Wallet sign-in (devnet only):** `apps/web` uses `@solana/wallet-adapter-react` with Phantom and
+  Solflare configured for Solana `devnet`. After connecting, the user signs a one-time off-chain
+  challenge (`formatWalletAuthMessage` in `packages/protocol/src/wallet-auth.ts`) containing the
+  connection `playerId`, single-use `authNonce`, `devnet` cluster, and `issuedAt` timestamp. The
+  server verifies the Ed25519 signature via `tweetnacl` and `@solana/web3.js` (`PublicKey`), rotates
+  the nonce to block replays, and ties the verified public key to the player's session and seat
+  (including reconnects). No private keys ever exist on the server.
+- **Mint & freeze authority checks:** Mint and freeze authority status comes from Coingecko's token
+  info (`mint_authority`, `freeze_authority`) and is one of the basket checks — active or unknown
+  authority rejects a token. The Solana network id `solana` used by those calls is confirmed by the
+  API's own resource ids (`solana_<mint>`).
 
 Planned and not yet implemented: an independent on-chain mint/freeze authority check (a "Should"
-item), wallet sign-in (sign a message, no private keys on the server), an optional devnet entry
-vault, and a devnet memo receipt with the final standings.
+item), an optional devnet entry vault, and a devnet memo receipt with the final standings.
 
 ## Ground rules
 

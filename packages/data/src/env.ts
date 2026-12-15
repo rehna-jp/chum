@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Repo root, resolved the same from `src/` and `dist/` (both two levels below it). */
-export const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+export const REPO_ROOT = `${resolve(dirname(fileURLToPath(import.meta.url)), "../../..")}${sep}`;
 
 /**
  * Loads `<repo>/.env` into process.env without overriding variables that are

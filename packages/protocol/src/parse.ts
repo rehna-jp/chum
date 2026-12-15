@@ -23,6 +23,8 @@ export const CLIENT_MESSAGE_TYPES = [
   "ping",
   "list_rooms",
   "set_name",
+  "auth_wallet",
+  "clear_wallet",
   "create_room",
   "join_room",
   "leave_room",
@@ -32,6 +34,7 @@ export const CLIENT_MESSAGE_TYPES = [
 
 export const SERVER_MESSAGE_TYPES = [
   "welcome",
+  "wallet_authed",
   "room_list",
   "room_state",
   "round_started",
@@ -40,6 +43,7 @@ export const SERVER_MESSAGE_TYPES = [
   "order_rejected",
   "cut",
   "game_over",
+  "risk_report",
   "player_joined",
   "player_left",
   "error",
@@ -153,6 +157,30 @@ export function parseClientMessage(input: unknown): ClientMessageParse {
       }
       return { ok: true, message: { type: "set_name", displayName: name.value } };
     }
+
+    case "auth_wallet": {
+      const wallet = readString(input, "wallet", { min: 32, max: 64 });
+      if (!wallet.ok) return wallet;
+      const signature = readString(input, "signature", { min: 16, max: 256 });
+      if (!signature.ok) return signature;
+      const issuedAt = readString(input, "issuedAt", { min: 10, max: 64 });
+      if (!issuedAt.ok) return issuedAt;
+      if (Number.isNaN(Date.parse(issuedAt.value))) {
+        return invalid("INVALID_FIELD", "issuedAt must be an ISO timestamp");
+      }
+      return {
+        ok: true,
+        message: {
+          type: "auth_wallet",
+          wallet: wallet.value,
+          signature: signature.value,
+          issuedAt: issuedAt.value,
+        },
+      };
+    }
+
+    case "clear_wallet":
+      return { ok: true, message: { type: "clear_wallet" } };
 
     case "create_room": {
       const scenarioId = readString(input, "scenarioId", { max: 80 });

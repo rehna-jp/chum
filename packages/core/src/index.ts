@@ -66,3 +66,32 @@ export {
   type ReplayTick,
 } from "./replay.js";
 export { SeededRng, createRng, hashSeed } from "./rng.js";
+export {
+  buildRiskReport,
+  type DecisionBreakdown,
+  type DecisionKind,
+  type DecisionSummary,
+  type LargestConcentration,
+  type LiquidityExposureEntry,
+  type RiskReport,
+  type RiskReportInput,
+  type RiskReportOutcome,
+  type SlippageCostBreakdown,
+} from "./risk-report.js";
+export {
+  DEFAULT_MIN_VOLATILITY_RETURNS,
+  DEFAULT_VOLATILITY_LOOKBACK_CANDLES,
+  MAX_STORM_LIQUIDITY_MULTIPLIER,
+  MIN_STORM_LIQUIDITY_MULTIPLIER,
+  buildStormSchedule,
+  computeRealizedVolatility,
+  computeStormIntensity,
+  evaluateStormRound,
+  type RealizedVolatility,
+  type RealizedVolatilityInput,
+  type StormRoundEvaluation,
+  type StormRoundState,
+  type StormSchedule,
+  type StormScheduleInput,
+  type StormWindow,
+} from "./storms.js";

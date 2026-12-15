@@ -18,6 +18,7 @@
     "basket": "tsx scripts/build-basket.ts",
     "replay:build": "tsx scripts/build-replay.ts",
     "replay:play": "tsx scripts/play-replay.ts",
+    "market:snapshot": "tsx scripts/build-market.ts",
     "fetch:token": "tsx scripts/fetch-token.ts"
   },
   "dependencies": {

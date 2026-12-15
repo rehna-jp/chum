@@ -53,6 +53,7 @@ test("no broadcast reveals positions, cash or fills during a full game", () => {
     assert.equal(json.includes('"fills"'), false, `${event.message.type} leaked fills`);
     assert.equal(json.includes('"cashUsd"'), false, `${event.message.type} leaked a cash balance`);
     assert.equal(json.includes('"portfolio"'), false, `${event.message.type} leaked a portfolio`);
+    assert.equal(json.includes('"riskReport"'), false, `${event.message.type} leaked a risk report`);
   }
 
   // A cut may reveal positions, but only of players it eliminated.
@@ -105,10 +106,18 @@ test("no broadcast reveals positions, cash or fills during a full game", () => {
           "an order rejection reached the wrong player",
         );
         break;
+      case "risk_report":
+        assert.equal(message.report.playerId, event.playerId, "a risk report was sent to the wrong socket");
+        break;
       default:
         assert.fail(`unexpected private message type ${message.type}`);
     }
   }
+
+  const reports = privates.filter(
+    (event) => event.audience === "player" && event.message.type === "risk_report",
+  );
+  assert.equal(reports.length, 5, "every player receives their own private risk report at finish");
 });
 
 test("each player receives one portfolio per round they are alive for", () => {

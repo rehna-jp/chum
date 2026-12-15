@@ -174,6 +174,13 @@ test("a full game runs over sockets and never sends a player another player's bo
     assert.equal(over.roundsPlayed, over.totalRounds);
     assert.equal(over.attribution.startsWith("Data provided by CoinGecko"), true);
 
+    const adaReport = await ada.waitFor("risk_report", 5_000);
+    const boReport = await bo.waitFor("risk_report", 5_000);
+    assert.equal(adaReport.report.playerId, welcomeA.playerId);
+    assert.equal(boReport.report.playerId, welcomeB.playerId);
+    assert.ok(adaReport.report.slippage.totalSlippageUsd > 0);
+    assert.equal(boReport.report.slippage.totalSlippageUsd, 0);
+
     // Private traffic is addressed to its owner only.
     for (const message of ada.messages) {
       if (message.type === "portfolio") {
@@ -182,10 +189,16 @@ test("a full game runs over sockets and never sends a player another player's bo
       if (message.type === "room_state") {
         assert.equal(message.room.you?.playerId, welcomeA.playerId);
       }
+      if (message.type === "risk_report") {
+        assert.equal(message.report.playerId, welcomeA.playerId);
+      }
     }
     for (const message of bo.messages) {
       if (message.type === "portfolio") {
         assert.equal(message.portfolio.playerId, welcomeB.playerId);
+      }
+      if (message.type === "risk_report") {
+        assert.equal(message.report.playerId, welcomeB.playerId);
       }
     }
     assert.equal(
