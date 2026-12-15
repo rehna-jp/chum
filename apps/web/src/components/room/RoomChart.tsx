@@ -1,13 +1,16 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
+import type { PublicPriceMark, RoomMode } from "@chum/protocol";
 import { Attribution } from "@/components/Attribution";
 import { formatDateTime, formatPct, formatPrice, formatUsdCompact } from "@/lib/format";
 import type { RoomFillEntry, RoomMarkPoint } from "@/lib/room-state";
 
 interface RoomChartProps {
+  mode?: RoomMode;
   symbol: string;
   marks: RoomMarkPoint[];
+  currentMark?: PublicPriceMark | null;
   fills: RoomFillEntry[];
   cutRounds: number[];
   liquidityUsd: number;
@@ -20,8 +23,10 @@ const TOP = 18;
 const BOTTOM = HEIGHT - 28;
 
 export function RoomChart({
+  mode = "replay",
   symbol,
   marks,
+  currentMark = null,
   fills,
   cutRounds,
   liquidityUsd,
@@ -89,14 +94,35 @@ export function RoomChart({
     return map;
   }, [marks]);
 
+  const stormBands = useMemo(() => {
+    const bands: Array<{ startIndex: number; endIndex: number }> = [];
+    let current: { startIndex: number; endIndex: number } | null = null;
+    marks.forEach((point, index) => {
+      if (point.storm.active) {
+        if (current === null) {
+          current = { startIndex: index, endIndex: index };
+        } else {
+          current.endIndex = index;
+        }
+      } else if (current !== null) {
+        bands.push(current);
+        current = null;
+      }
+    });
+    if (current !== null) bands.push(current);
+    return bands;
+  }, [marks]);
+
   return (
-    <section className="card p-5" aria-label="Live replay price chart">
+    <section className="card p-5" aria-label={mode === "live" ? "Live TWAP price chart" : "Live replay price chart"}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="label">Observed replay marks</p>
+          <p className="label">
+            {mode === "live" ? "Observed live TWAP marks" : "Observed replay marks"}
+          </p>
           <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
             <span className="num text-xl font-bold">
-              {activePoint ? formatPrice(activePoint.priceUsd) : "Waiting for round 1"}
+              {activePoint ? formatPrice(activePoint.priceUsd) : "Waiting for valid mark"}
             </span>
             {changePct !== null && (
               <span
@@ -111,6 +137,15 @@ export function RoomChart({
               <span className="num text-[11px] text-muted">
                 Round {activePoint.round} · {formatDateTime(activePoint.scenarioTime)}
                 {activePoint.holding ? " · gap held" : ""}
+                {activePoint.realizedVolatilityPct !== null
+                  ? ` · vol ${activePoint.realizedVolatilityPct.toFixed(1)}%`
+                  : ""}
+              </span>
+            )}
+            {activePoint?.storm.active && (
+              <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">
+                Storm {activePoint.storm.liquidityMultiplier.toFixed(2)}× · triggered at{" "}
+                {(activePoint.storm.triggeredByVolatilityPct ?? 0).toFixed(1)}% 24h vol
               </span>
             )}
           </div>
@@ -118,9 +153,23 @@ export function RoomChart({
         <Attribution />
       </div>
 
+      {currentMark && currentMark.priceUsd === null && (
+        <div
+          className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+            currentMark.twap?.reason === "warming_up" || currentMark.twap?.reason === "no_samples"
+              ? "border-warn/25 bg-warn-soft text-warn"
+              : "border-danger/25 bg-danger-soft text-danger"
+          }`}
+        >
+          {currentMark.twap?.message ?? "Current live mark unavailable; no synthetic point plotted."}
+        </div>
+      )}
+
       {marks.length === 0 ? (
-        <div className="mt-4 flex min-h-48 items-center justify-center rounded-xl border border-dashed border-line bg-[#fafaf7] text-xs text-muted">
-          No marks observed yet.
+        <div className="mt-4 flex min-h-48 items-center justify-center rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 text-center text-xs text-muted">
+          {currentMark?.twap && !currentMark.twap.available
+            ? currentMark.twap.message ?? "Waiting for live CoinGecko TWAP observations."
+            : "No marks observed yet."}
         </div>
       ) : (
         <div
@@ -160,6 +209,23 @@ export function RoomChart({
                 vectorEffect="non-scaling-stroke"
               />
             ))}
+
+            {stormBands.map((band) => {
+              const startX = geometry.x(band.startIndex);
+              const endX = geometry.x(band.endIndex);
+              const single = band.startIndex === band.endIndex;
+              return (
+                <rect
+                  key={`storm-${band.startIndex}-${band.endIndex}`}
+                  x={single ? startX - 3 : startX}
+                  y={TOP}
+                  width={single ? 6 : Math.max(2, endX - startX)}
+                  height={BOTTOM - TOP}
+                  fill="#a0322b"
+                  fillOpacity={0.08}
+                />
+              );
+            })}
 
             {cutRounds.map((cutRound) => {
               const index = indexByRound.get(cutRound);
@@ -253,11 +319,18 @@ export function RoomChart({
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[10px] text-muted">
         <span>
-          Only rounds played so far are shown. Dashed red lines mark cuts; dots mark your fills.
+          {mode === "live"
+            ? "Only valid TWAP marks observed so far are plotted. Dashed red lines mark cuts; dots mark your fills."
+            : "Only rounds played so far are shown. Dashed red lines mark cuts; red bands mark seeded volatility storms (liquidity reduced, prices unchanged); dots mark your fills."}
         </span>
         <span className="num">
-          Liquidity snapshot {formatUsdCompact(liquidityUsd)} (fetched{" "}
-          {formatDateTime(liquidityFetchedAt)})
+          {mode === "live"
+            ? `TWAP min liquidity ${
+                currentMark && currentMark.liquidityUsd > 0
+                  ? formatUsdCompact(currentMark.liquidityUsd)
+                  : "unavailable"
+              } · basket ${formatUsdCompact(liquidityUsd)}`
+            : `Liquidity snapshot ${formatUsdCompact(liquidityUsd)} (fetched ${formatDateTime(liquidityFetchedAt)})`}
         </span>
       </div>
     </section>

@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T03:08:51.706Z",
+  "network": "mainnet-beta",
+  "rpcEndpoint": "https://api.mainnet-beta.solana.com",
+  "coingeckoSnapshotGeneratedAt": "2026-12-14T03:32:23.754Z",
+  "source": "solana-rpc",
+  "note": "Mint and freeze authority read from each token mint account with getAccountInfo (jsonParsed) on Solana mainnet-beta, then compared with the Coingecko Token Info value in data/market/latest.json. No signature was used; this is a read-only check.",
+  "results": [
+    {
+      "mint": "9PjVeywZNMR8prDYZy29eDxeQdEcsP52dwXyKi6LEZMc",
+      "status": "checked",
+      "overall": "coingecko_unknown",
+      "mintAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP",
+      "status": "checked",
+      "overall": "coingecko_unknown",
+      "mintAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "GM8EysYT8NRSsoULdeYShbRsUdhoUoiB9EN4eW3YETCH",
+      "status": "checked",
+      "overall": "coingecko_unknown",
+      "mintAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "8Jx8AAHj86wbQgUTjGuj6GTTL5Ps3cqxKRTvpaJApump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "4CxjZyMNoF1p6eXHXHv1TWpS2X47CuUmLwtGe18spump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "Bv1a7cEj5aRnJQhMw4kRQqAFesMSd5LwcDnUzq52BMmr",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "2eqFvLZTCUNxNPSKVdcpjFPuudvP44fHSQVJHyVgETCH",
+      "status": "checked",
+      "overall": "coingecko_unknown",
+      "mintAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": null,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "coingecko_unknown"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    },
+    {
+      "mint": "Gbu7JAKhTVtGyRryg8cYPiKNhonXpUqbrZuCDjfUpump",
+      "status": "checked",
+      "overall": "match",
+      "mintAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "freezeAuthority": {
+        "coingeckoActive": false,
+        "onchainAuthority": null,
+        "onchainActive": false,
+        "status": "match"
+      },
+      "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "decimals": 6,
+      "error": null
+    }
+  ]
+}

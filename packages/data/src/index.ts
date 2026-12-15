@@ -61,6 +61,27 @@ export {
   type MarketSnapshot,
   type MarketTokenMarket,
 } from "./market.js";
+export {
+  AUTHORITY_REPORT_FILE,
+  AUTHORITY_REPORT_PATH,
+  AUTHORITY_REPORT_SCHEMA_VERSION,
+  DEFAULT_AUTHORITY_RPC_TIMEOUT_MS,
+  DEFAULT_MAINNET_RPC_URL,
+  compareAuthority,
+  fetchMintAuthority,
+  loadAuthorityReport,
+  overallAuthorityStatus,
+  parseAuthorityReport,
+  parseMintAccount,
+  type AuthorityComparison,
+  type AuthorityNetwork,
+  type AuthorityOverall,
+  type AuthorityReport,
+  type AuthoritySideCheck,
+  type FetchMintAuthorityOptions,
+  type ParsedMintAccount,
+  type TokenAuthorityCheck,
+} from "./authority.js";
 export { DATA_SOURCE_COINGECKO, SOLANA_NETWORK_ID } from "./constants.js";
 export { loadEnvFile, REPO_ROOT, requireApiKey } from "./env.js";
 export {
@@ -97,4 +118,20 @@ export {
   type NormalizedTopHolders,
   type OhlcvCandle,
 } from "./normalize.js";
+export {
+  DEFAULT_LIVE_POLL_MS,
+  LIVE_COINGECKO_ENDPOINT,
+  LIVE_PRICE_SOURCE,
+  LivePriceFeed,
+  MAX_LIVE_BACKOFF_MS,
+  MIN_LIVE_POLL_MS,
+  createLivePriceFeed,
+  type LiveFeedConfig,
+  type LiveFeedHealth,
+  type LiveMintStatus,
+  type LivePollResult,
+  type LivePriceClient,
+  type LivePriceFeedOptions,
+  type LivePriceSample,
+} from "./live.js";
 export type * from "./types.js";

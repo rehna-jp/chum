@@ -9,4 +9,4 @@ Implemented screens:
 
 Run locally from the repo root with `npm run dev:server` (WebSocket server on `ws://127.0.0.1:8787`) and `npm run dev` (Next.js app). Every CoinGecko-backed panel carries `Data provided by CoinGecko` (`COINGECKO_ATTRIBUTION` in `packages/core/src/config.ts`).
 
-Next: render volatility storms and liquidity contraction in the room UI.
+Next: live mode with polled prices.

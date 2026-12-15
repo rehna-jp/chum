@@ -88,6 +88,8 @@ export interface CoingeckoClientOptions {
 export interface CallOptions {
   /** Bypass the cache for this call (still refreshes it). */
   fresh?: boolean;
+  /** Override the endpoint's cache TTL for this call, e.g. a live poll interval. */
+  ttlMs?: number;
   signal?: AbortSignal | undefined;
 }
 
@@ -172,6 +174,7 @@ export class CoingeckoClient {
     options: CallOptions = {},
   ): Promise<Result<T>> {
     const key = `${endpoint}|${cacheKeyOf(path, query)}`;
+    const effectiveTtlMs = options.ttlMs ?? ttlMs;
 
     if (!options.fresh) {
       const hit = await this.cache.get<T>(key);
@@ -186,8 +189,12 @@ export class CoingeckoClient {
       const { body, fetchedAt, url } = await this.transport.request<T>(path, query, {
         signal: options.signal,
       });
-      if (ttlMs > 0) {
-        await this.cache.set(key, { value: body, fetchedAt, expiresAt: fetchedAt + ttlMs });
+      if (effectiveTtlMs > 0) {
+        await this.cache.set(key, {
+          value: body,
+          fetchedAt,
+          expiresAt: fetchedAt + effectiveTtlMs,
+        });
       }
       return {
         data: body,

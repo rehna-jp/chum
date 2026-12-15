@@ -63,6 +63,7 @@ export function PlayArena({
     activeReveal,
     eliminatedByPlayerId,
     gameOver,
+    memoReceipt,
     riskReport,
     events,
     serverError,
@@ -143,6 +144,7 @@ export function PlayArena({
           room={room}
           gameOver={gameOver}
           portfolio={portfolio}
+          memoReceipt={memoReceipt}
           riskReport={riskReport}
           fills={fills}
           cutHistory={cutHistory}
@@ -202,8 +204,10 @@ export function PlayArena({
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
         <div className="space-y-6">
           <RoomChart
+            mode={room.mode}
             symbol={room.token.symbol}
             marks={markHistory}
+            currentMark={activeRound?.mark ?? null}
             fills={fills}
             cutRounds={room.cutRounds}
             liquidityUsd={room.token.liquidityUsd}
@@ -231,6 +235,7 @@ export function PlayArena({
         <aside className="space-y-4 lg:sticky lg:top-20">
           {activeRound && (
             <RoomTradeTicket
+              mode={room.mode}
               token={room.token}
               mark={activeRound.mark}
               round={activeRound.round}

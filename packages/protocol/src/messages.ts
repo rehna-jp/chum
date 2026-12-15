@@ -19,6 +19,7 @@ import type {
   StormRoundState,
   StormWindow,
   TradeSide,
+  TwapReason,
 } from "@chum/core";
 import type { SolanaCluster } from "./wallet-auth.js";
 
@@ -44,16 +45,14 @@ export type {
   StormRoundState,
   StormWindow,
   TradeSide,
+  TwapReason,
 } from "@chum/core";
 
 /** Bumped on any breaking wire change. The server refuses mismatched clients. */
 export const PROTOCOL_VERSION = 1;
 
-/**
- * `replay` is the only mode today. Live mode is an interface placeholder so the
- * message shapes do not need a breaking change when it lands.
- */
-export type RoomMode = "replay";
+/** Replay is the default; Live polls Coingecko onchain token prices into a short TWAP. */
+export type RoomMode = "replay" | "live";
 
 /** `finished` rooms stay readable for the post-game report. */
 export type RoomStatus = "lobby" | "running" | "finished";
@@ -70,7 +69,7 @@ export type RoomStatus = "lobby" | "running" | "finished";
 export interface PublicScenarioSummary {
   id: string;
   label: string;
-  kind: "crash" | "pump";
+  kind: "crash" | "pump" | "live";
   symbol: string;
   mint: string;
   poolAddress: string;
@@ -97,12 +96,57 @@ export interface PublicTokenSummary {
   symbol: string;
   name: string;
   poolAddress: string;
-  /** USD reserve used for slippage. Constant for the whole scenario. */
+  /** USD reserve used for slippage. Constant snapshot in Replay; basket baseline in Live. */
   liquidityUsd: number;
   liquidityFetchedAt: string;
-  /** Always true: Coingecko does not serve historical pool reserves. */
-  liquidityIsSnapshot: true;
+  /** True in Replay (snapshot); false in Live (uses TWAP window min reserve). */
+  liquidityIsSnapshot: boolean;
   liquidityNote: string;
+}
+
+export type LiveFeedState = "standby" | "warming_up" | "ready" | "degraded" | "unavailable";
+
+export interface PublicLiveMarket {
+  mint: string;
+  symbol: string;
+  name: string;
+  poolAddress: string;
+  dexId: string | null;
+  /** Basket-admission pool liquidity (USD). Live rounds use TWAP window minimum reserve. */
+  liquidityUsd: number;
+  basketFetchedAt: string;
+  source: "coingecko";
+  attribution: string;
+  disclosure: string;
+}
+
+export interface PublicLiveFeedInfo {
+  enabled: boolean;
+  state: LiveFeedState;
+  reason: string | null;
+  endpoint: string;
+  pollMs: number;
+  twapWindowMs: number;
+  twapMinSamples: number;
+  maxStalenessMs: number;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+  markets: PublicLiveMarket[];
+}
+
+export interface PublicTwapStatus {
+  available: boolean;
+  reason: TwapReason | "no_liquidity" | "feed_unavailable" | null;
+  message: string | null;
+  windowMs: number;
+  sampleCount: number;
+  minSamples: number;
+  coverageMs: number;
+  newestSampleAt: string | null;
+  newestSampleAgeMs: number | null;
+  lastError: string | null;
 }
 
 export interface PublicPlayer {
@@ -120,16 +164,17 @@ export interface PublicPlayer {
 /** A price mark, identical for every player. Never includes holdings. */
 export interface PublicPriceMark {
   mint: string;
-  priceUsd: number;
-  /** Historical moment being replayed. */
+  /** Null when Live mode has no valid TWAP mark (warming up, stale, or API unavailable). */
+  priceUsd: number | null;
+  /** Historical moment being replayed, or live mark wall-clock time. */
   scenarioTime: string;
   candleTimestamp: string;
   markAgeMs: number;
   /** True when the pool had no swap for this minute and the last close is held. */
   holding: boolean;
-  /** Underlying Coingecko reserve snapshot before any storm contraction. */
+  /** Underlying Coingecko reserve snapshot (or TWAP window min reserve in Live) before any storm contraction. */
   baseLiquidityUsd: number;
-  /** Effective pool liquidity for this round (scaled down during a storm). */
+  /** Effective pool liquidity for this round (scaled down during a storm; 0 when unavailable). */
   liquidityUsd: number;
   /** Recent 24h-equivalent realized volatility (%) from Coingecko OHLCV, or null while warming up. */
   realizedVolatilityPct: number | null;
@@ -137,6 +182,8 @@ export interface PublicPriceMark {
   volatilitySampleCount: number;
   /** Seeded volatility storm state for this round. */
   storm: StormRoundState;
+  /** Present in Live mode: TWAP window coverage and any honest unavailability reason. */
+  twap?: PublicTwapStatus;
   source: string;
 }
 
@@ -250,7 +297,12 @@ export interface AuthWalletMessage {
 
 export interface CreateRoomMessage {
   type: "create_room";
-  scenarioId: string;
+  /** Defaults to "replay". */
+  mode?: RoomMode;
+  /** Required for replay mode. */
+  scenarioId?: string;
+  /** Required for live mode (token mint from `welcome.live.markets`). */
+  mint?: string;
   /** Optional display name; also sets the creator's name. */
   displayName?: string;
   /** 4..16 per spec 6.3. Server clamps to its own limits. */
@@ -300,6 +352,18 @@ export type ServerMessage =
       serverTime: string;
     }
   | {
+      type: "live_mark";
+      roomId: string;
+      round: number;
+      mark: PublicPriceMark;
+      serverTime: string;
+    }
+  | {
+      type: "live_status";
+      live: PublicLiveFeedInfo;
+      serverTime: string;
+    }
+  | {
       type: "portfolio";
       roomId: string;
       round: number;
@@ -326,6 +390,7 @@ export type ServerMessage =
   | CutMessage
   | GameOverMessage
   | RiskReportMessage
+  | MemoReceiptMessage
   | { type: "player_joined"; roomId: string; player: PublicPlayer; serverTime: string }
   | {
       type: "player_left";
@@ -351,8 +416,10 @@ export interface WelcomeMessage {
   solanaCluster: SolanaCluster;
   projectName: string;
   attribution: string;
-  /** Scenarios a client may open a room for. */
+  /** Scenarios a client may open a Replay room for. */
   scenarios: PublicScenarioSummary[];
+  /** Live mode configuration, feed health, and admitted markets (optional for older callers). */
+  live?: PublicLiveFeedInfo;
   limits: { minPlayers: number; maxPlayers: number; maxRooms: number };
 }
 
@@ -408,6 +475,43 @@ export interface RiskReportMessage {
   serverTime: string;
 }
 
+/**
+ * Post-game devnet Memo receipt (spec 6.7). Public: it carries no portfolio,
+ * only the room id, a hash of the final standings and the transaction signature
+ * anyone can look up. `status` is honest about failures: no signature is ever
+ * invented, and a disabled writer reports `unavailable`.
+ */
+export type MemoReceiptStatus = "sent" | "failed" | "unavailable";
+
+export interface MemoReceipt {
+  roomId: string;
+  round: number;
+  totalRounds: number;
+  playerCount: number;
+  cluster: SolanaCluster;
+  status: MemoReceiptStatus;
+  /** Lowercase sha256 of `canonicalStandingsPayload` (see @chum/core). */
+  standingsHash: string;
+  /** Exact UTF-8 memo written on-chain (or that would have been written). */
+  memo: string;
+  signature: string | null;
+  explorerUrl: string | null;
+  /** Devnet public key that paid the fee. Public information. */
+  feePayer: string | null;
+  programId: string;
+  /** Confirmation time, or null when nothing was written. */
+  sentAt: string | null;
+  /** Plain-language reason when status is not `sent`. */
+  error: string | null;
+}
+
+export interface MemoReceiptMessage {
+  type: "memo_receipt";
+  roomId: string;
+  receipt: MemoReceipt;
+  serverTime: string;
+}
+
 export type ServerMessageType = ServerMessage["type"];
 
 export type ServerErrorCode =
@@ -425,6 +529,7 @@ export type ServerErrorCode =
   | "ELIMINATED"
   | "UNKNOWN_TOKEN"
   | "UNKNOWN_SCENARIO"
+  | "LIVE_UNAVAILABLE"
   | "TOO_MANY_ROOMS"
   | "AUTH_FAILED"
   | "INTERNAL_ERROR";

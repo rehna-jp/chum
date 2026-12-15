@@ -65,6 +65,24 @@ export {
   type ReplaySeries,
   type ReplayTick,
 } from "./replay.js";
+export {
+  MEMO_TEXT_MAX_BYTES,
+  buildMemoText,
+  canonicalStandingsPayload,
+  type FinalStandingRow,
+  type StandingsReceiptInput,
+} from "./receipt.js";
+export {
+  DEFAULT_TWAP_MIN_SAMPLES,
+  DEFAULT_TWAP_WINDOW_MS,
+  computeTwap,
+  type PriceSample,
+  type TwapMark,
+  type TwapOptions,
+  type TwapReason,
+  type TwapResult,
+  type TwapUnavailable,
+} from "./twap.js";
 export { SeededRng, createRng, hashSeed } from "./rng.js";
 export {
   buildRiskReport,

@@ -15,10 +15,10 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 - [ ] Demo video (3 min max)
 
 ## Should
-- [ ] Live mode with polled prices
-- [ ] Storms — core engine + server integration done; room UI reveal pending
-- [ ] On-chain mint/freeze authority check
-- [ ] Memo receipt on devnet
+- [x] Live mode with polled prices
+- [x] Storms (realized-volatility liquidity contraction, seeded triggers, shown in the room UI)
+- [x] On-chain mint/freeze authority check
+- [x] Memo receipt on devnet
 
 ## Could
 - [ ] Devnet vault payout
@@ -28,7 +28,117 @@ Deadline: confirm exact time on the Superteam Earn listing (about 16 Dec 2026). 
 ## Log
 (newest first)
 
-### 2026-12-15 — Volatility storms (core engine + server integration, Should-tier groundwork)
+### 2026-12-15 — Live mode with polled Coingecko prices + short TWAP (spec 6.5, "Should" item)
+
+Done:
+- **Short TWAP (`packages/core/src/twap.ts`, `test/twap.test.ts`)**: pure `computeTwap` over a
+  15s window (`DEFAULT_TWAP_WINDOW_MS = 15_000`, `DEFAULT_TWAP_MIN_SAMPLES = 3`) weighting each
+  observation by the milliseconds it held and using the **minimum** pool reserve observed in the
+  window for conservative slippage. Returns explicit `no_samples` / `warming_up` / `stale` states
+  instead of fabricating or carrying forward stale prices. 13 unit tests.
+- **Live price poller (`packages/data/src/live.ts`, `test/live.test.ts`)**: `LivePriceFeed` polls
+  Coingecko's batched `GET /onchain/simple/networks/{network}/token_price/{addresses}` endpoint
+  (with `includeTotalReserveInUsd: true`) every `pollMs` (default 3s, clamped `>= 1s`), caches
+  responses for one poll interval, preserves cached fetch timestamps, spaces requests in
+  `HttpTransport` (`Retry-After` on 429), skips overlapping/rate-limited polls, backs off
+  exponentially up to 60s on failures, and notifies room subscribers via `subscribe()`. 12 tests.
+- **Protocol (`packages/protocol/src/messages.ts`, `parse.ts`)**: expanded `RoomMode` to
+  `"replay" | "live"` (keeping Replay default on `create_room`), added `PublicLiveMarket`,
+  `PublicLiveFeedInfo`, `PublicTwapStatus`, `live_mark`, `live_status`, nullable
+  `PublicPriceMark.priceUsd`, and `LIVE_UNAVAILABLE` error code.
+- **Server & bots (`apps/server/src/live.ts`, `room.ts`, `server.ts`, `main.ts`, `bot.ts`, `scripts/run-bots.ts`)**:
+  - `LiveMarketCatalog` loads safety-filtered admitted Solana tokens from `data/market/latest.json`
+    without failing if the snapshot or `COINGECKO_API_KEY` is absent; `createLiveFeedFromEnv`
+    reports an honest unavailable reason when no key is configured.
+  - `Room` supports `mode: "live"` alongside `"replay"`, pushing `live_mark` + exit-marked
+    `portfolio` updates on every completed poll, rejecting orders with `MISSING_MARK` when TWAP is
+    warming up or stale, and marking open positions `priceable: false` (`unpricedMints`) instead of
+    guessing when data is unavailable.
+  - `GameServer` keeps Replay as the default, starts `LivePriceFeed` only while a Live room is open
+    in lobby or running, stops polling when idle/closed, and broadcasts `live_status` on health
+    changes. Added `--live-tick-ms`, `--live-rounds`, `--live-poll-ms`, `--twap-window-ms`,
+    `--twap-min-samples` CLI flags and `--mode live` in `run-bots.ts`.
+- **Web UI (`apps/web`)**:
+  - `LobbyView.tsx`: keeps **Replay (Default)** selected by default with a Replay / Live mode
+    switch, admitted token selector, poll/TWAP disclosure, and a clear unavailable/degraded error
+    card with a 1-click **"Switch back to Replay (default)"** fallback.
+  - `RoundCountdown.tsx`, `RoomChart.tsx`, `RoomTradeTicket.tsx`, `WinnerScreen.tsx`,
+    `room-state.ts`, `useRoomSocket.ts`: render Live TWAP status/sample count, skip null marks on the
+    SVG chart, pause orders with clear messaging when warming up or stale, and show CoinGecko
+    attribution.
+- **Verification**: `npm run typecheck` clean across all 5 workspaces; `npm test` passes
+  **223 tests** (104 core + 59 data + 10 protocol + 41 server + 9 web); `npm run build --workspace=@chum/web`
+  compiles `/`, `/play`, and `/token/[mint]`.
+
+Notes:
+- Replay remains the default everywhere (lobby UI, `create_room` without `mode`, and `npm run bots`).
+- Live mode only uses real Coingecko `/onchain/simple/networks/{network}/token_price/{addresses}`
+  responses; when Coingecko is unreachable, rate-limited, or missing `COINGECKO_API_KEY`, the
+  server and UI surface the exact error and fall back cleanly to Replay.
+
+### 2026-12-15 — On-chain authority check + devnet memo receipt (spec 6.7, two "Should" items)
+
+Done:
+- **Authority comparison (`packages/data/src/authority.ts`)**: pure `compareAuthority` /
+  `overallAuthorityStatus` plus `parseMintAccount`, `fetchMintAuthority`, `parseAuthorityReport`,
+  `loadAuthorityReport`. The on-chain `mintAuthority` / `freezeAuthority` are read with
+  `getAccountInfo` (`jsonParsed`) against Solana **mainnet-beta**, because the basket mints are
+  mainnet tokens. Coingecko `null` maps to `coingecko_unknown`, never to a match; an active flag is
+  compared with authority presence to give `match` / `mismatch`. Every fetch is read-only.
+- **Report script (`packages/data/scripts/check-authorities.ts`)**: `npm run authorities:check` reads
+  `data/market/latest.json`, checks each basket mint, and writes `data/market/authorities.json` with
+  the generated time, `network`, `rpcEndpoint`, the Coingecko snapshot time and a note. The report is
+  committed so the web app needs no RPC call on page load.
+- **Real result**: 12 mints checked, **8 matches, 0 mismatches, 4 Coingecko-unknown, 0 errors** —
+  the unknown ones are tokens Coingecko does not report authority data for, so they stay visibly
+  unknown rather than being assumed safe.
+- **Basket UI (`apps/web`)**: `lib/types.ts` + `lib/data.ts` load and merge the committed report;
+  `BasketPanel.tsx` adds a provenance strip (RPC host, check time, network) and a per-token badge —
+  `on-chain ✓ match`, `✗ mismatch`, `CG unknown`, `unavailable`, `not checked` — with hover details
+  for both authorities. `app/page.tsx` passes the new props.
+- **Receipt core (`packages/core/src/receipt.ts`)**: `canonicalStandingsPayload` (every seated
+  player, survivors first then eliminated by latest elimination, fixed 6-decimal amounts, display
+  names excluded) and `buildMemoText`. Tests in `packages/core/test/receipt.test.ts` prove the
+  payload is order-stable and that the memo fits the 566-byte limit.
+- **Server (`apps/server/src/receipt.ts`)**: `buildStandingsDigest` (sha256 with `node:crypto`),
+  `unavailableMemoReceipt`, `resolveMemoSigner` and `createMemoReceiptWriter`. Signer order is
+  `CHUM_MEMO_SECRET_KEY` → `CHUM_MEMO_KEYPAIR` → `~/.config/solana/id.json`; RPC is
+  `CHUM_MEMO_RPC_URL` (default devnet) and `CHUM_MEMO_RECEIPTS=off` disables it. Writes are
+  serialized, the balance is checked first, and a zero balance, bad key or RPC rejection returns
+  `unavailable`/`failed` with the reason and **no signature**. `packages/protocol` now carries
+  `MemoReceipt`, `MEMO_PROGRAM_ID` and `devnetExplorerTxUrl`.
+- **Room / server wiring**: `room.ts` exposes `finalResults` covering the full final placement;
+  `GameServer` takes a `receiptWriter` option, issues `#issueMemoReceipt` as a separate
+  `memo_receipt` message after the `game_over` broadcast (so finishing never waits on the RPC),
+  exposes `memoReceipts` in `/health`, and cleans up with the room. `main.ts` loads `.env` and prints
+  the receipt status at startup.
+- **Winner screen**: `WinnerScreen.tsx` renders the memo, hash, program, fee payer, signature and an
+  explorer link, with explicit pending / failed / unavailable states. `lib/room-state.ts` stores the
+  receipt and appends a feed event idempotently.
+- **Verified real write**: the server wrote a real devnet memo transaction during the build —
+  `3yw9LBuZin9cQiFTvoLEJ91iKj3YaUDi4mbMyTniCCzbs5SJD3uJqtwEm6MeBPfyokpWn7hogrKQtYr8nTGF2LNu`
+  (room `VERIFY01`, standings hash `b741f5ff…`, one `spl-memo` instruction) — and the signature was
+  checked on devnet before committing anything.
+- **Tests**: `authority.test.ts` (comparison semantics, parsed mint accounts, report loading),
+  `receipt.test.ts` in core and server (canonical ordering, hash stability, disabled writer, zero
+  balance, injected submit, failed RPC), a room `finalResults` test, a server socket test for
+  `memo_receipt` after `game_over`, and a web reducer test for the receipt state.
+- **Verification**: `npm test` passes **193 tests** (91 core + 47 data + 10 protocol + 37 server +
+  8 web); `npm run typecheck` clean across all 5 workspaces; `npm run build` clean; `next build`
+  compiles `/`, `/play`, `/token/[mint]`; SSR smoke check confirmed the authority strip and badges
+  render on `/`.
+- **Docs**: `README.md` gained the `authorities:check` command, the authority cross-check bullet in
+  "How Coingecko API is used", and a rewritten "How Solana is used" covering both checks, the memo
+  format, signer resolution and the devnet-only caveat. `.env.example` documents every new variable
+  with placeholders only.
+
+Notes:
+- Both networks are used deliberately: authorities are read from mainnet-beta (the tokens live
+  there), the memo is written to devnet. Neither touches real funds.
+- The receipt hash exists even when the write fails, so the standings can still be audited against
+  the memo text; only the signature is absent.
+
+### 2026-12-15 — Volatility storms (spec 6.4, end to end)
 
 Done:
 - **Core (`packages/core/src/storms.ts`, `index.ts`)**: pure `computeRealizedVolatility`
@@ -45,14 +155,36 @@ Done:
   `${roomId}:${scenarioId}`, default on), applies the multiplier to every mark/tick, records each
   survivor mark into `markHistory` for the risk report, and emits volatility + storm state on
   `round_started` / `room_state`.
-- **Tests**: `packages/core/test/storms.test.ts` covers volatility `null`-until-warm, monotonic
-  intensity, deterministic seeded scheduling, cooldown spacing and the multiplier clamp.
-- **Verification**: `npm test` passes **170 tests** (85 core + 40 data + 10 protocol + 29 server +
-  6 web); `npm run typecheck` clean across all 5 workspaces; `next build` compiles `/`, `/play`,
+- **Web UI (`apps/web`)**:
+  - `lib/room-state.ts` keeps `baseLiquidityUsd`, effective `liquidityUsd`,
+    `realizedVolatilityPct`, `volatilitySampleCount` and `storm` on every `RoomMarkPoint`, and
+    appends a single `warn` feed entry per seeded storm (`storm-<triggerRound>`, idempotent across
+    `room_state` re-broadcasts).
+  - `RoundCountdown.tsx` shows a **Volatility storm** badge (multiplier + rounds left), an
+    effective-vs-base liquidity figure, the live 24h realized volatility with its sample count, and
+    a callout naming the exact volatility that triggered the storm, with "the traded price is
+    historical and unchanged".
+  - `RoomChart.tsx` shades storm rounds as red bands, adds `vol <x>%` to the hovered mark, and a
+    storm badge with the trigger volatility.
+  - `RoomTradeTicket.tsx` warns that effective liquidity is storm-reduced (so slippage is
+    elevated), labels the pool-liquidity row with the multiplier, and states prices are unchanged.
+- **Tests**: `packages/core/test/storms.test.ts` covers volatility `null`-until-warm, gap
+  normalization, monotonic intensity, deterministic seeded scheduling across seeds, the multiplier
+  clamp, disabled schedules reporting volatility while staying calm, and prices staying equal to the
+  raw candle close. `apps/server/test/room.test.ts` proves storm-reduced liquidity raises slippage,
+  future storms are never leaked, liquidity recovers, and every price equals the historical close.
+  `apps/web/test/room-state.test.ts` adds a reducer test for storm mark fields and the one-time
+  storm feed event.
+- **Verification**: `npm test` passes **171 tests** (85 core + 40 data + 10 protocol + 29 server +
+  7 web); `npm run typecheck` clean across all 5 workspaces; `next build` compiles `/`, `/play`,
   `/token/[mint]`.
 
-Todo: render storms and the volatility figure that triggered them in the room UI (chart band,
-countdown badge, liquidity-contraction note on the trade ticket).
+Notes:
+- Storms are grounded entirely in Coingecko OHLCV: the volatility figure is the sample std dev of
+  gap-normalized log returns over the trailing 30 one-minute candles, scaled to 24h. Nothing about
+  the price series is synthesized; only the effective liquidity multiplier changes.
+- Scheduled storms are deterministic from `${roomId}:${scenarioId}`, so a replay can be re-run and
+  audited against the same trigger rounds.
 
 ### 2026-12-14 — Post-game risk report (spec 6.6)
 

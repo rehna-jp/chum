@@ -28,6 +28,38 @@ export interface TokenMetricsView {
   gtScore: number | null;
 }
 
+/** One authority, Coingecko value beside the on-chain value. */
+export interface AuthoritySideView {
+  coingeckoActive: boolean | null;
+  onchainAuthority: string | null;
+  onchainActive: boolean | null;
+  status: "match" | "mismatch" | "coingecko_unknown";
+}
+
+export interface AuthorityCheckView {
+  status: "checked" | "error";
+  overall: "match" | "mismatch" | "coingecko_unknown" | "error";
+  mintAuthority: AuthoritySideView | null;
+  freezeAuthority: AuthoritySideView | null;
+  tokenProgram: string | null;
+  decimals: number | null;
+  error: string | null;
+}
+
+/** Provenance for the committed Solana RPC check, shown above the basket. */
+export interface AuthoritySourceView {
+  generatedAt: string;
+  network: "mainnet-beta";
+  rpcHost: string;
+  coingeckoSnapshotGeneratedAt: string;
+  note: string;
+  checkedCount: number;
+  matchCount: number;
+  mismatchCount: number;
+  errorCount: number;
+  uncheckedCount: number;
+}
+
 export interface PriceView {
   /** Mid price in USD per token; null when no honest mark exists. */
   usd: number | null;
@@ -112,6 +144,8 @@ export interface BasketCandidateView {
   sources: string[];
   priceUsd: number | null;
   tokenInfoFetchedAt: string | null;
+  /** Null when this mint was never checked (or the committed report is missing). */
+  authorityCheck: AuthorityCheckView | null;
 }
 
 export interface BasketRulesView {
@@ -139,6 +173,10 @@ export interface BasketView {
   notes: string[];
   attribution: string;
   attributionUrl: string;
+  /** Committed Solana RPC comparison, or null when no check has been run. */
+  authoritySource: AuthoritySourceView | null;
+  /** Set when authorities.json exists but could not be parsed. */
+  authorityError: string | null;
 }
 
 export interface ReplayCardView {

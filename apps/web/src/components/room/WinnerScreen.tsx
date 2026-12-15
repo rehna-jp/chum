@@ -3,7 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { PortfolioMark } from "@chum/core";
-import type { CutMessage, GameOverMessage, PublicRoomState, RiskReport } from "@chum/protocol";
+import type {
+  CutMessage,
+  GameOverMessage,
+  MemoReceipt,
+  PublicRoomState,
+  RiskReport,
+} from "@chum/protocol";
+import { devnetExplorerTxUrl } from "@chum/protocol";
 import { Attribution } from "@/components/Attribution";
 import {
   formatDateTime,
@@ -20,6 +27,7 @@ interface WinnerScreenProps {
   room: PublicRoomState;
   gameOver: GameOverMessage;
   portfolio: PortfolioMark | null;
+  memoReceipt: MemoReceipt | null;
   riskReport: RiskReport | null;
   fills: RoomFillEntry[];
   cutHistory: CutMessage[];
@@ -28,10 +36,114 @@ interface WinnerScreenProps {
   onLeaveToLobby: () => void;
 }
 
+/**
+ * The devnet Memo receipt (spec 6.7). It shows the hash the server committed to
+ * and, only when a real transaction confirmed, the signature with an explorer
+ * link. A failure is displayed as a failure, with the memo it would have used.
+ */
+function MemoReceiptPanel({
+  receipt,
+  roomId,
+}: {
+  receipt: MemoReceipt | null;
+  roomId: string;
+}) {
+  if (receipt === null) {
+    return (
+      <section className="card p-5" aria-label="Devnet memo receipt">
+        <p className="label">Devnet memo receipt</p>
+        <p className="mt-1 text-sm text-muted">
+          The server is writing the final standings hash for room {roomId} to Solana devnet as a
+          Memo transaction. This appears here once the transaction confirms.
+        </p>
+      </section>
+    );
+  }
+
+  const sent = receipt.status === "sent" && receipt.signature !== null;
+  const tone = sent ? "text-accent" : receipt.status === "failed" ? "text-danger" : "text-warn";
+  const chip = sent
+    ? "bg-accent-soft text-accent"
+    : receipt.status === "failed"
+      ? "bg-danger-soft text-danger"
+      : "bg-warn-soft text-warn";
+
+  return (
+    <section className="card overflow-hidden" aria-label="Devnet memo receipt">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
+        <div>
+          <p className="label">Devnet memo receipt</p>
+          <p className="mt-0.5 text-sm font-semibold">
+            Room {receipt.roomId} · {receipt.playerCount} final standings
+          </p>
+        </div>
+        <span className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${chip}`}>
+          {sent ? "Confirmed on devnet" : receipt.status}
+        </span>
+      </div>
+
+      <div className="space-y-3 px-5 py-4 text-xs">
+        <div>
+          <p className="text-[11px] font-semibold text-muted">Memo written on-chain</p>
+          <code className="mt-1 block break-all rounded-lg border border-line bg-[#fafaf7] px-3 py-2 font-mono text-[11px] text-ink">
+            {receipt.memo}
+          </code>
+        </div>
+
+        <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dt className="text-muted">Standings sha256</dt>
+          <dd className="num break-all font-semibold" title={receipt.standingsHash}>
+            {receipt.standingsHash}
+          </dd>
+          <dt className="text-muted">Program</dt>
+          <dd className="num break-all">Memo · {shortAddress(receipt.programId, 6)}</dd>
+          <dt className="text-muted">Fee payer</dt>
+          <dd className="num break-all">
+            {receipt.feePayer === null ? "—" : receipt.feePayer}
+          </dd>
+          {sent && (
+            <>
+              <dt className="text-muted">Signature</dt>
+              <dd className="num break-all font-semibold">{receipt.signature}</dd>
+              <dt className="text-muted">Confirmed</dt>
+              <dd className="num">
+                {receipt.sentAt === null ? "—" : formatDateTime(receipt.sentAt)}
+              </dd>
+            </>
+          )}
+        </dl>
+
+        {sent && receipt.signature !== null ? (
+          <a
+            href={devnetExplorerTxUrl(receipt.signature)}
+            target="_blank"
+            rel="noreferrer"
+            className="btn-ghost inline-flex"
+          >
+            View transaction on Solana Explorer ↗
+          </a>
+        ) : (
+          <p className={`rounded-lg border border-line bg-[#fafaf7] px-3 py-2 leading-relaxed ${tone}`}>
+            {receipt.status === "failed" ? "No memo was written. " : "No transaction was signed. "}
+            {receipt.error ?? "The server did not provide a reason."}
+          </p>
+        )}
+
+        <p className="text-[11px] leading-relaxed text-muted">
+          Devnet only. The Memo transaction commits to a hash of the final standings; it moves no
+          tokens, pays no winnings and has no monetary value. The hash covers every seated player,
+          including eliminated players at their frozen cut marks.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function WinnerScreen({
   room,
   gameOver,
   portfolio,
+  memoReceipt,
   riskReport,
   fills,
   cutHistory,
@@ -73,7 +185,8 @@ export function WinnerScreen({
           </h1>
           <p className="mt-1 text-sm text-muted">
             {gameOver.scenario.label} · {gameOver.scenario.symbol} (
-            {formatPct(gameOver.scenario.changePct)} across window)
+            {formatPct(gameOver.scenario.changePct)}{" "}
+            {room.mode === "live" ? "across live session" : "across window"})
           </p>
         </div>
 
@@ -157,6 +270,8 @@ export function WinnerScreen({
           </div>
         )}
       </section>
+
+      <MemoReceiptPanel receipt={memoReceipt} roomId={room.id} />
 
       {room.you && (
         <RiskReportPanel
@@ -306,7 +421,8 @@ export function WinnerScreen({
       <section className="card p-5 text-xs leading-relaxed text-muted">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-semibold text-ink">
-            Scenario window: {formatDateTime(gameOver.scenario.window.start)} →{" "}
+            {room.mode === "live" ? "Live session: " : "Scenario window: "}
+            {formatDateTime(gameOver.scenario.window.start)} →{" "}
             {formatDateTime(gameOver.scenario.window.end)}
           </p>
           <Attribution />

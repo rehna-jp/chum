@@ -9,6 +9,17 @@
 export const SOLANA_CLUSTER = "devnet" as const;
 export type SolanaCluster = typeof SOLANA_CLUSTER;
 
+/**
+ * Solana's Memo program. Used only for the post-game receipt (spec 6.7): the
+ * server writes the room id and a standings hash, and the UI links to it.
+ */
+export const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+
+/** Explorer link for a devnet transaction signature. */
+export function devnetExplorerTxUrl(signature: string): string {
+  return `https://explorer.solana.com/tx/${encodeURIComponent(signature)}?cluster=devnet`;
+}
+
 export interface WalletAuthChallengeInput {
   projectName: string;
   cluster: SolanaCluster;

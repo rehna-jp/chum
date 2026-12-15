@@ -24,6 +24,7 @@ import {
   rankStandings,
   resolveCut,
   revealEliminated,
+  type FinalStandingRow,
   type Portfolio,
   type PortfolioFill,
   type PortfolioMark,
@@ -36,7 +37,9 @@ import {
   type StormSchedule,
   type TokenMark,
   type TradeSide,
+  type TwapResult,
 } from "@chum/core";
+import { LIVE_PRICE_SOURCE } from "@chum/data";
 import type {
   PrivateSeat,
   PublicPlayer,
@@ -46,9 +49,11 @@ import type {
   PublicScenarioSummary,
   PublicStanding,
   PublicTokenSummary,
+  RoomMode,
   RoomStatus,
   ServerErrorCode,
   ServerMessage,
+  StormRoundState,
 } from "@chum/protocol";
 
 /** Stamped on every mark and fill receipt so a replay price is never mistaken for a live one. */
@@ -73,15 +78,29 @@ export interface RoomLimits {
   tickMs: number;
 }
 
+export interface LiveRoomSource {
+  mark(mint: string, nowMs?: number): TwapResult;
+  health(): {
+    windowMs: number;
+    minSamples: number;
+    lastSuccessAtMs: number | null;
+    lastError: string | null;
+    consecutiveFailures: number;
+  };
+}
+
 export interface RoomInit {
   id: string;
+  mode?: RoomMode;
   scenario: PublicScenarioSummary;
   token: PublicTokenSummary;
-  playback: ReplayPlayback;
+  playback?: ReplayPlayback;
+  liveSource?: LiveRoomSource;
+  totalRounds?: number;
   limits: RoomLimits;
   /** Deterministic seed for storm triggers. Defaults to `${id}:${scenario.id}`. */
   stormSeed?: string | number;
-  /** Toggle volatility storms (default true). */
+  /** Toggle volatility storms (default true in replay, off in live). */
   stormsEnabled?: boolean;
   /** ISO creation time; defaults to the injected clock. */
   createdAt?: string;
@@ -130,12 +149,15 @@ function assert(condition: boolean, message: string): void {
 
 export class Room {
   readonly id: string;
+  readonly mode: RoomMode;
   readonly scenario: PublicScenarioSummary;
   readonly token: PublicTokenSummary;
   readonly limits: RoomLimits;
-  readonly playback: ReplayPlayback;
   readonly createdAt: string;
 
+  readonly #playback: ReplayPlayback | null;
+  readonly #liveSource: LiveRoomSource | null;
+  readonly #totalRounds: number;
   #now: () => number;
   #status: RoomStatus = "lobby";
   #players = new Map<string, RoomPlayer>();
@@ -146,11 +168,16 @@ export class Room {
   #finishedAtMs: number | null = null;
   #cutRounds: number[] = [];
   #events: RoomEvent[] = [];
-  #stormSchedule: StormSchedule;
+  #stormSchedule: StormSchedule | null;
+  /** Full final placement, captured once at game end for the memo receipt. */
+  #finalResults: FinalStandingRow[] = [];
+  #firstLivePriceUsd: number | null = null;
+  #lastLivePriceUsd: number | null = null;
 
   constructor(init: RoomInit) {
     assert(typeof init.id === "string" && init.id.length > 0, "room id must be a non-empty string");
 
+    const mode: RoomMode = init.mode ?? "replay";
     const limits = { ...init.limits };
     assert(Number.isInteger(limits.minPlayers), "minPlayers must be an integer");
     assert(limits.minPlayers >= MIN_ROOM_PLAYERS, `minPlayers must be at least ${MIN_ROOM_PLAYERS}`);
@@ -167,24 +194,50 @@ export class Room {
     assert(limits.tickMs > 0, "tickMs must be greater than zero");
 
     this.id = init.id;
+    this.mode = mode;
     this.scenario = init.scenario;
     this.token = init.token;
-    this.playback = init.playback;
     this.limits = limits;
     this.#now = init.now ?? Date.now;
     this.createdAt = init.createdAt ?? new Date(this.#now()).toISOString();
-    this.#stormSchedule = buildStormSchedule({
-      series: this.playback.series,
-      playback: this.playback,
-      totalRounds: this.totalRounds,
-      seed: init.stormSeed ?? `${this.id}:${this.scenario.id}`,
-      enabled: init.stormsEnabled ?? true,
-    });
+
+    if (mode === "replay") {
+      if (init.playback === undefined) {
+        throw new Error("Replay room requires a ReplayPlayback instance");
+      }
+      this.#playback = init.playback;
+      this.#liveSource = null;
+      this.#totalRounds = this.#playback.totalTicks + 1;
+      this.#stormSchedule = buildStormSchedule({
+        series: this.#playback.series,
+        playback: this.#playback,
+        totalRounds: this.#totalRounds,
+        seed: init.stormSeed ?? `${this.id}:${this.scenario.id}`,
+        enabled: init.stormsEnabled ?? true,
+      });
+    } else {
+      if (init.liveSource === undefined) {
+        throw new Error("Live room requires a LiveRoomSource");
+      }
+      const totalRounds = init.totalRounds ?? 20;
+      assert(Number.isInteger(totalRounds) && totalRounds >= 1, "totalRounds must be an integer >= 1");
+      this.#playback = null;
+      this.#liveSource = init.liveSource;
+      this.#totalRounds = totalRounds;
+      this.#stormSchedule = null;
+    }
   }
 
   /* ---------------------------------------------------------------- */
   /* Read-only state                                                   */
   /* ---------------------------------------------------------------- */
+
+  get playback(): ReplayPlayback {
+    if (this.#playback === null) {
+      throw new Error("playback is only available in replay mode");
+    }
+    return this.#playback;
+  }
 
   get status(): RoomStatus {
     return this.#status;
@@ -198,9 +251,9 @@ export class Room {
     return this.#round;
   }
 
-  /** One round per price mark, plus the opening mark: 37 rounds for a 36-tick window. */
+  /** Total rounds in this room (38 for default 24h replay; configurable in live mode). */
   get totalRounds(): number {
-    return this.playback.totalTicks + 1;
+    return this.#totalRounds;
   }
 
   /** Rounds at which a cut settles, ascending. Public; it drives the round timer. */
@@ -214,6 +267,14 @@ export class Room {
 
   get finishedAt(): string | null {
     return this.#finishedAtMs === null ? null : new Date(this.#finishedAtMs).toISOString();
+  }
+
+  /**
+   * Every seated player's final placement, survivors first. Captured when the
+   * game ends; empty before that. This is what the devnet memo receipt hashes.
+   */
+  get finalResults(): readonly FinalStandingRow[] {
+    return this.#finalResults;
   }
 
   hasPlayer(playerId: string): boolean {
@@ -362,10 +423,8 @@ export class Room {
     player.connected = false;
     player.eliminatedRound = this.#round;
     const activeRound = Math.max(1, this.#round);
-    const forfeitMark = this.#markedPortfolio(
-      player,
-      this.#markFromTick(this.#playbackTick(activeRound), activeRound),
-    );
+    const { tokenMark } = this.#evaluateMark(activeRound);
+    const forfeitMark = this.#markedPortfolio(player, tokenMark);
     player.finalPortfolio = forfeitMark;
     player.riskReport = this.#buildPlayerRiskReport(player, forfeitMark, {
       status: "forfeited",
@@ -432,8 +491,7 @@ export class Room {
     if (this.#status !== "running") return;
 
     const closingRound = this.#round;
-    const closingTick = this.#playbackTick(closingRound);
-    const closingMark = this.#markFromTick(closingTick, closingRound);
+    const { tokenMark: closingMark } = this.#evaluateMark(closingRound);
     const isFinalRound = closingRound >= this.totalRounds;
 
     if (isFinalRound || this.#cutRounds.includes(closingRound)) {
@@ -450,6 +508,33 @@ export class Room {
     this.#round = closingRound + 1;
     this.#roundEndsAtMs = this.#now() + this.limits.tickMs;
     this.#publishRound();
+  }
+
+  /**
+   * Pushes an updated Live TWAP mark during an active round so players see
+   * 3s polled prices and portfolio updates without waiting for the round timer.
+   */
+  refreshLiveMark(): void {
+    if (this.mode !== "live" || this.#status !== "running") return;
+    const { tokenMark, publicMark } = this.#evaluateMark(this.#round);
+    this.#emitRoom({
+      type: "live_mark",
+      roomId: this.id,
+      round: this.#round,
+      mark: publicMark,
+      serverTime: this.#isoNow(),
+    });
+    for (const player of this.#alivePlayers()) {
+      const portfolio = this.#markedPortfolio(player, tokenMark);
+      if (tokenMark !== null) player.markHistory.push(portfolio);
+      this.#emitTo(player.id, {
+        type: "portfolio",
+        roomId: this.id,
+        round: this.#round,
+        portfolio,
+        serverTime: this.#isoNow(),
+      });
+    }
   }
 
   /**
@@ -485,17 +570,30 @@ export class Room {
       };
     }
 
-    const tick = this.#playbackTick(this.#round);
-    const mark = this.#markFromTick(tick, this.#round);
+    const { tokenMark, publicMark, scenarioTime } = this.#evaluateMark(this.#round);
+    if (tokenMark === null) {
+      const message =
+        publicMark.twap?.message ?? "No usable price mark is available right now, so the order cannot be priced.";
+      this.#emitTo(playerId, {
+        type: "order_rejected",
+        roomId: this.id,
+        round: this.#round,
+        clientOrderId,
+        code: "MISSING_MARK",
+        message,
+        serverTime: this.#isoNow(),
+      });
+      return { ok: false, code: "MISSING_MARK", message };
+    }
+
     const result = applyFill(player.portfolio, {
       mint,
       side,
       sizeUsd,
-      mark,
+      mark: tokenMark,
       feeRate: this.limits.feeRate,
-      // A replay fill is stamped with the historical moment of its price, not
-      // with the wall clock, so the receipt is verifiable against the scenario.
-      timestamp: tick.scenarioTime,
+      // Replay fills carry historical scenario time; Live fills carry the latest TWAP sample/window time.
+      timestamp: scenarioTime,
     });
 
     if (!result.ok) {
@@ -521,7 +619,7 @@ export class Room {
       fill: result.fill,
       serverTime: this.#isoNow(),
     });
-    this.#emitPortfolio(player, this.#round, mark);
+    this.#emitPortfolio(player, this.#round, tokenMark);
     return { ok: true, fill: result.fill };
   }
 
@@ -536,9 +634,10 @@ export class Room {
    */
   snapshot(viewerId?: string): PublicRoomState {
     const viewer = viewerId === undefined ? undefined : this.#players.get(viewerId);
+    const scenario = this.#scenarioSummary();
     const base: PublicRoomState = {
       id: this.id,
-      mode: "replay",
+      mode: this.mode,
       status: this.#status,
       hostId: this.#hostId,
       createdAt: this.createdAt,
@@ -554,13 +653,14 @@ export class Room {
       maxWinners: this.limits.maxWinners,
       cutRounds: [...this.#cutRounds],
       tickMs: this.limits.tickMs,
-      stormSeed: this.#stormSchedule.seed,
-      stormsTriggered: this.#stormSchedule.windows
-        .filter((window) => window.triggerRound <= this.#round)
-        .map((window) => ({ ...window })),
-      scenario: this.scenario,
+      stormSeed: this.#stormSchedule?.seed ?? "none",
+      stormsTriggered:
+        this.#stormSchedule?.windows
+          .filter((window) => window.triggerRound <= this.#round)
+          .map((window) => ({ ...window })) ?? [],
+      scenario,
       token: this.token,
-      attribution: this.scenario.attribution,
+      attribution: scenario.attribution,
       round: this.#roundState(),
     };
     if (viewer === undefined) return base;
@@ -568,13 +668,14 @@ export class Room {
   }
 
   summary(): PublicRoomSummary {
+    const scenario = this.#scenarioSummary();
     return {
       id: this.id,
-      mode: "replay",
+      mode: this.mode,
       status: this.#status,
-      scenarioId: this.scenario.id,
-      scenarioLabel: this.scenario.label,
-      symbol: this.scenario.symbol,
+      scenarioId: scenario.id,
+      scenarioLabel: scenario.label,
+      symbol: scenario.symbol,
       playerCount: this.#players.size,
       minPlayers: this.limits.minPlayers,
       maxPlayers: this.limits.maxPlayers,
@@ -601,7 +702,145 @@ export class Room {
   }
 
   #stormAt(round: number, tick: ReplayTick): StormRoundEvaluation {
+    if (this.#stormSchedule === null) {
+      return {
+        round,
+        volatility: null,
+        storm: this.#calmStormState(),
+      };
+    }
     return evaluateStormRound(this.#stormSchedule, round, tick.candleIndex);
+  }
+
+  #calmStormState(): StormRoundState {
+    return {
+      active: false,
+      liquidityMultiplier: 1,
+      triggerRound: null,
+      endsAtRound: null,
+      roundsRemaining: 0,
+      triggeredByVolatilityPct: null,
+      seed: this.#stormSchedule?.seed ?? "none",
+    };
+  }
+
+  #scenarioSummary(): PublicScenarioSummary {
+    if (this.mode === "replay") return this.scenario;
+    const changePct =
+      this.#firstLivePriceUsd !== null &&
+      this.#lastLivePriceUsd !== null &&
+      this.#firstLivePriceUsd > 0
+        ? ((this.#lastLivePriceUsd - this.#firstLivePriceUsd) / this.#firstLivePriceUsd) * 100
+        : 0;
+    return {
+      ...this.scenario,
+      window: {
+        start: this.createdAt,
+        end: this.finishedAt ?? this.#isoNow(),
+      },
+      changePct,
+    };
+  }
+
+  #evaluateMark(round: number): {
+    tokenMark: TokenMark | null;
+    publicMark: PublicPriceMark;
+    scenarioTime: string;
+  } {
+    if (this.mode === "replay") {
+      const tick = this.#playbackTick(round);
+      return {
+        tokenMark: this.#markFromTick(tick, round),
+        publicMark: this.#publicMark(tick, round),
+        scenarioTime: tick.scenarioTime,
+      };
+    }
+
+    const nowMs = this.#now();
+    const isoNow = new Date(nowMs).toISOString();
+    const liveSource = this.#liveSource!;
+    const twap = liveSource.mark(this.token.mint, nowMs);
+    const health = liveSource.health();
+    const storm = this.#calmStormState();
+
+    if (twap.ok && twap.liquidityUsd !== null && twap.liquidityUsd > 0) {
+      if (this.#firstLivePriceUsd === null) this.#firstLivePriceUsd = twap.priceUsd;
+      this.#lastLivePriceUsd = twap.priceUsd;
+
+      const newestIso = new Date(twap.newestSampleAtMs).toISOString();
+      const windowEndIso = new Date(twap.windowEndMs).toISOString();
+      const tokenMark: TokenMark = {
+        mint: this.token.mint,
+        midPrice: twap.priceUsd,
+        liquidityUsd: twap.liquidityUsd,
+        source: LIVE_PRICE_SOURCE,
+        timestamp: newestIso,
+      };
+      const publicMark: PublicPriceMark = {
+        mint: this.token.mint,
+        priceUsd: twap.priceUsd,
+        scenarioTime: windowEndIso,
+        candleTimestamp: newestIso,
+        markAgeMs: twap.newestSampleAgeMs,
+        holding: false,
+        baseLiquidityUsd: twap.liquidityUsd,
+        liquidityUsd: twap.liquidityUsd,
+        realizedVolatilityPct: null,
+        volatilitySampleCount: 0,
+        storm,
+        twap: {
+          available: true,
+          reason: null,
+          message: null,
+          windowMs: health.windowMs,
+          sampleCount: twap.sampleCount,
+          minSamples: health.minSamples,
+          coverageMs: twap.coverageMs,
+          newestSampleAt: newestIso,
+          newestSampleAgeMs: twap.newestSampleAgeMs,
+          lastError: health.lastError,
+        },
+        source: LIVE_PRICE_SOURCE,
+      };
+      return { tokenMark, publicMark, scenarioTime: windowEndIso };
+    }
+
+    const reason = !twap.ok ? twap.reason : "no_liquidity";
+    const baseMessage = !twap.ok
+      ? twap.message
+      : "Coingecko did not report usable pool reserve liquidity in the TWAP window.";
+    const message =
+      health.lastError && reason !== "warming_up"
+        ? `${baseMessage} Last poll error: ${health.lastError}`
+        : baseMessage;
+    const newestSampleAt = twap.newestSampleAtMs === null ? null : new Date(twap.newestSampleAtMs).toISOString();
+    const publicMark: PublicPriceMark = {
+      mint: this.token.mint,
+      priceUsd: null,
+      scenarioTime: isoNow,
+      candleTimestamp: newestSampleAt ?? isoNow,
+      markAgeMs: twap.newestSampleAgeMs ?? 0,
+      holding: false,
+      baseLiquidityUsd: 0,
+      liquidityUsd: 0,
+      realizedVolatilityPct: null,
+      volatilitySampleCount: 0,
+      storm,
+      twap: {
+        available: false,
+        reason,
+        message,
+        windowMs: health.windowMs,
+        sampleCount: twap.sampleCount,
+        minSamples: health.minSamples,
+        coverageMs: 0,
+        newestSampleAt,
+        newestSampleAgeMs: twap.newestSampleAgeMs,
+        lastError: health.lastError,
+      },
+      source: LIVE_PRICE_SOURCE,
+    };
+    return { tokenMark: null, publicMark, scenarioTime: isoNow };
   }
 
   #markFromTick(tick: ReplayTick, round: number): TokenMark {
@@ -653,8 +892,7 @@ export class Room {
   }
 
   #publishRound(): void {
-    const tick = this.#playbackTick(this.#round);
-    const mark = this.#markFromTick(tick, this.#round);
+    const { tokenMark, publicMark } = this.#evaluateMark(this.#round);
     const roundEndsAt = new Date(this.#roundEndsAtMs ?? this.#now() + this.limits.tickMs).toISOString();
 
     this.#emitRoom({
@@ -664,12 +902,12 @@ export class Room {
       totalRounds: this.totalRounds,
       roundEndsAt,
       nextCutRound: this.#nextCutRound(),
-      mark: this.#publicMark(tick, this.#round),
+      mark: publicMark,
       serverTime: this.#isoNow(),
     });
 
     for (const player of this.#alivePlayers()) {
-      this.#emitPortfolio(player, this.#round, mark);
+      this.#emitPortfolio(player, this.#round, tokenMark);
     }
   }
 
@@ -681,7 +919,7 @@ export class Room {
    * Marks the field, ranks it, applies the cut and reveals only those it
    * eliminated. Returns true when that cut ended the game.
    */
-  #settleCut(round: number, mark: TokenMark, isFinalRound: boolean): boolean {
+  #settleCut(round: number, mark: TokenMark | null, isFinalRound: boolean): boolean {
     const survivors = this.#alivePlayers();
     if (survivors.length === 0) return false;
 
@@ -762,7 +1000,7 @@ export class Room {
     if (this.#status === "finished") return;
 
     const activeRound = Math.max(1, this.#round);
-    const mark = this.#markFromTick(this.#playbackTick(activeRound), activeRound);
+    const { tokenMark: mark } = this.#evaluateMark(activeRound);
     const survivorMarks = this.#alivePlayers().map((player) => {
       const portfolioMark = this.#markedPortfolio(player, mark);
       player.markHistory.push(portfolioMark);
@@ -789,7 +1027,9 @@ export class Room {
     this.#status = "finished";
     this.#finishedAtMs = this.#now();
     this.#roundEndsAtMs = null;
+    this.#finalResults = this.#buildFinalResults(ranked);
 
+    const scenario = this.#scenarioSummary();
     this.#emitRoom({
       type: "game_over",
       roomId: this.id,
@@ -798,8 +1038,8 @@ export class Room {
       roundsPlayed: this.#round,
       winners,
       standings: ranked,
-      scenario: this.scenario,
-      attribution: this.scenario.attribution,
+      scenario,
+      attribution: scenario.attribution,
       serverTime: this.#isoNow(),
     });
 
@@ -828,14 +1068,60 @@ export class Room {
     if (this.#alivePlayers().length <= this.limits.maxWinners) this.#finish();
   }
 
-  /** `markPortfolio` takes a book keyed by mint; a room trades exactly one mint. */
-  #markedPortfolio(player: RoomPlayer, mark: TokenMark): PortfolioMark {
-    return markPortfolio(player.portfolio, { [mark.mint]: mark }, { feeRate: this.limits.feeRate });
+  /**
+   * Survivors take ranks 1..n in their finish order; everyone already out is
+   * placed after them with whoever lasted longest first. Final equity comes
+   * from the frozen cut mark, so the receipt cannot change after the game.
+   */
+  #buildFinalResults(survivors: readonly PublicStanding[]): FinalStandingRow[] {
+    const rows: FinalStandingRow[] = survivors.map((standing, index) => {
+      const player = this.#players.get(standing.playerId);
+      return {
+        playerId: standing.playerId,
+        displayName: standing.displayName,
+        finalRank: index + 1,
+        alive: true,
+        eliminatedRound: null,
+        equityUsd: standing.equityUsd,
+        pnlUsd: standing.pnlUsd,
+        cashUsd: player?.portfolio.cashUsd ?? 0,
+      };
+    });
+
+    const survivorIds = new Set(survivors.map((standing) => standing.playerId));
+    const eliminated = [...this.#players.values()]
+      .filter((player) => !player.alive && !survivorIds.has(player.id))
+      .sort(
+        (a, b) =>
+          (b.eliminatedRound ?? 0) - (a.eliminatedRound ?? 0) || a.joinIndex - b.joinIndex,
+      );
+
+    for (const player of eliminated) {
+      const frozen = player.finalPortfolio;
+      rows.push({
+        playerId: player.id,
+        displayName: player.displayName,
+        finalRank: rows.length + 1,
+        alive: false,
+        eliminatedRound: player.eliminatedRound,
+        equityUsd: frozen?.equityUsd ?? player.portfolio.cashUsd,
+        pnlUsd: frozen?.pnlUsd ?? 0,
+        cashUsd: player.portfolio.cashUsd,
+      });
+    }
+
+    return rows;
   }
 
-  #emitPortfolio(player: RoomPlayer, round: number, mark: TokenMark): void {
+  /** `markPortfolio` takes a book keyed by mint; a room trades exactly one mint. */
+  #markedPortfolio(player: RoomPlayer, mark: TokenMark | null): PortfolioMark {
+    const marks = mark === null ? {} : { [mark.mint]: mark };
+    return markPortfolio(player.portfolio, marks, { feeRate: this.limits.feeRate });
+  }
+
+  #emitPortfolio(player: RoomPlayer, round: number, mark: TokenMark | null): void {
     const portfolio = this.#markedPortfolio(player, mark);
-    player.markHistory.push(portfolio);
+    if (mark !== null) player.markHistory.push(portfolio);
     this.#emitTo(player.id, {
       type: "portfolio",
       roomId: this.id,
@@ -864,11 +1150,11 @@ export class Room {
     const activeRound = Math.max(1, this.#round);
     const mark =
       this.#status === "running" || this.#status === "finished"
-        ? this.#markFromTick(this.#playbackTick(activeRound), activeRound)
+        ? this.#evaluateMark(activeRound).tokenMark
         : null;
     const portfolio = !player.alive
       ? player.finalPortfolio
-      : mark === null
+      : this.#status === "lobby"
         ? null
         : this.#markedPortfolio(player, mark);
     return {
@@ -886,15 +1172,16 @@ export class Room {
   #roundState(): PublicRoomState["round"] {
     if (this.#status === "lobby" || this.#roundEndsAtMs === null) return null;
     const activeRound = Math.max(1, this.#round);
-    const tick = this.#playbackTick(activeRound);
+    const { publicMark, scenarioTime } = this.#evaluateMark(activeRound);
+    const divisor = Math.max(1, this.totalRounds - 1);
     return {
       round: this.#round,
       totalRounds: this.totalRounds,
       roundEndsAt: new Date(this.#roundEndsAtMs).toISOString(),
       nextCutRound: this.#status === "running" ? this.#nextCutRound() : null,
-      progress: Math.min(1, Math.max(0, (this.#round - 1) / Math.max(1, this.playback.totalTicks))),
-      scenarioTime: tick.scenarioTime,
-      mark: this.#publicMark(tick, activeRound),
+      progress: Math.min(1, Math.max(0, (this.#round - 1) / divisor)),
+      scenarioTime,
+      mark: publicMark,
     };
   }
 

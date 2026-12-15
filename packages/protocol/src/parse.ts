@@ -38,12 +38,15 @@ export const SERVER_MESSAGE_TYPES = [
   "room_list",
   "room_state",
   "round_started",
+  "live_mark",
+  "live_status",
   "portfolio",
   "order_ack",
   "order_rejected",
   "cut",
   "game_over",
   "risk_report",
+  "memo_receipt",
   "player_joined",
   "player_left",
   "error",
@@ -183,16 +186,42 @@ export function parseClientMessage(input: unknown): ClientMessageParse {
       return { ok: true, message: { type: "clear_wallet" } };
 
     case "create_room": {
-      const scenarioId = readString(input, "scenarioId", { max: 80 });
-      if (!scenarioId.ok) return scenarioId;
+      const rawMode = input["mode"];
+      let mode: "replay" | "live" | undefined;
+      if (rawMode !== undefined) {
+        if (rawMode !== "replay" && rawMode !== "live") {
+          return invalid("INVALID_FIELD", 'mode must be "replay" or "live"');
+        }
+        mode = rawMode;
+      }
+
       const name = readOptionalName(input);
       if (!name.ok) return name;
       const maxPlayers = readOptionalInt(input, "maxPlayers", 2, 16);
       if (!maxPlayers.ok) return maxPlayers;
+
+      if (mode === "live") {
+        const mint = readString(input, "mint", { max: 80 });
+        if (!mint.ok) return mint;
+        return {
+          ok: true,
+          message: {
+            type: "create_room",
+            mode,
+            mint: mint.value,
+            ...(name.value === undefined ? {} : { displayName: name.value }),
+            ...(maxPlayers.value === undefined ? {} : { maxPlayers: maxPlayers.value }),
+          },
+        };
+      }
+
+      const scenarioId = readString(input, "scenarioId", { max: 80 });
+      if (!scenarioId.ok) return scenarioId;
       return {
         ok: true,
         message: {
           type: "create_room",
+          ...(mode === undefined ? {} : { mode }),
           scenarioId: scenarioId.value,
           ...(name.value === undefined ? {} : { displayName: name.value }),
           ...(maxPlayers.value === undefined ? {} : { maxPlayers: maxPlayers.value }),

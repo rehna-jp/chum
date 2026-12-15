@@ -7,17 +7,23 @@ import {
   COINGECKO_ATTRIBUTION,
 } from "@chum/core";
 import {
+  AUTHORITY_REPORT_FILE,
   MARKET_SNAPSHOT_FILE,
   REPLAY_SCENARIOS,
   listReplayScenarios,
+  loadAuthorityReport,
   loadMarketSnapshot,
   loadReplayScenario,
+  type AuthorityReport,
   type BasketReport,
   type BasketVerdict,
   type MarketSnapshot,
   type MarketTokenMarket,
+  type TokenAuthorityCheck,
 } from "@chum/data";
 import type {
+  AuthorityCheckView,
+  AuthoritySourceView,
   BasketCandidateView,
   BasketView,
   ChartView,
@@ -54,6 +60,58 @@ const snapshot = cache((): MarketSnapshot =>
 );
 
 const replayScenarios = cache(() => listReplayScenarios(dataDirectory("replays")));
+
+/**
+ * Committed on-chain authority check. A missing file is a normal "not checked"
+ * state; a file that exists but is malformed is surfaced as a visible error
+ * instead of being silently ignored.
+ */
+const authorityReport = cache((): { report: AuthorityReport | null; error: string | null } => {
+  try {
+    const report = loadAuthorityReport(join(dataDirectory("market"), AUTHORITY_REPORT_FILE));
+    return { report, error: null };
+  } catch (error) {
+    return {
+      report: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+function authorityCheckView(check: TokenAuthorityCheck | undefined): AuthorityCheckView | null {
+  if (check === undefined) return null;
+  return {
+    status: check.status,
+    overall: check.overall,
+    mintAuthority: check.mintAuthority,
+    freezeAuthority: check.freezeAuthority,
+    tokenProgram: check.tokenProgram,
+    decimals: check.decimals,
+    error: check.error,
+  };
+}
+
+function authoritySourceView(report: AuthorityReport): AuthoritySourceView {
+  let rpcHost = report.rpcEndpoint;
+  try {
+    rpcHost = new URL(report.rpcEndpoint).host;
+  } catch {
+    // A hand-edited report may carry a non-URL label; show it as written.
+  }
+  const checks = report.results;
+  return {
+    generatedAt: report.generatedAt,
+    network: report.network,
+    rpcHost,
+    coingeckoSnapshotGeneratedAt: report.coingeckoSnapshotGeneratedAt,
+    note: report.note,
+    checkedCount: checks.filter((check) => check.status === "checked").length,
+    matchCount: checks.filter((check) => check.overall === "match").length,
+    mismatchCount: checks.filter((check) => check.overall === "mismatch").length,
+    errorCount: checks.filter((check) => check.status === "error").length,
+    uncheckedCount: checks.filter((check) => check.overall === "coingecko_unknown" && check.status === "checked").length,
+  };
+}
 
 function marketTokenFor(snapshotValue: MarketSnapshot, mint: string): MarketTokenMarket | null {
   return snapshotValue.tokens.find((token) => token.mint === mint) ?? null;
@@ -261,6 +319,10 @@ function findReplayForMint(mint: string) {
 
 export function getBasketView(): BasketView {
   const snapshotValue = snapshot();
+  const authority = authorityReport();
+  const checksByMint = new Map(
+    (authority.report?.results ?? []).map((check) => [check.mint, check] as const),
+  );
   const candidates: BasketCandidateView[] = snapshotValue.basket.candidates.map((verdict) => {
     const marketToken = marketTokenFor(snapshotValue, verdict.mint);
     return {
@@ -276,6 +338,7 @@ export function getBasketView(): BasketView {
       sources: verdict.sources,
       priceUsd: marketToken?.price?.usd ?? lastClose(marketToken?.chart?.candles ?? []),
       tokenInfoFetchedAt: verdict.provenance.tokenInfoFetchedAt,
+      authorityCheck: authorityCheckView(checksByMint.get(verdict.mint)),
     };
   });
 
@@ -308,6 +371,8 @@ export function getBasketView(): BasketView {
     notes: snapshotValue.basket.notes,
     attribution: COINGECKO_ATTRIBUTION,
     attributionUrl: snapshotValue.attributionUrl,
+    authoritySource: authority.report === null ? null : authoritySourceView(authority.report),
+    authorityError: authority.error,
   };
 }
 

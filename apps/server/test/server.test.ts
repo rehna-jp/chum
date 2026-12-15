@@ -15,6 +15,7 @@ import {
 } from "@chum/protocol";
 import WebSocket from "ws";
 import { GameServer } from "../src/server.js";
+import { unavailableMemoReceipt, type StandingsReceiptWriter } from "../src/receipt.js";
 
 type MessageOf<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 
@@ -322,6 +323,81 @@ test("room list, leaving and re-joining work through the lobby", async () => {
     assert.equal(missing.code, "ROOM_NOT_FOUND");
 
     await Promise.all([ada.close(), again.close()]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("game end broadcasts a memo receipt built from the full final standings", async () => {
+  const captured: Parameters<StandingsReceiptWriter["write"]>[0][] = [];
+  const signature = "3".repeat(88);
+  const writer: StandingsReceiptWriter = {
+    enabled: true,
+    feePayer: "FakeDevnetFeePayer1111111111111111111111111",
+    rpcHost: "api.devnet.solana.com",
+    write: async (input) => {
+      captured.push(input);
+      return {
+        ...unavailableMemoReceipt(input, "stubbed"),
+        status: "sent",
+        signature,
+        explorerUrl: `https://explorer.solana.com/tx/${signature}?cluster=devnet`,
+        feePayer: "FakeDevnetFeePayer1111111111111111111111111",
+        sentAt: "2026-12-14T04:10:00.000Z",
+      };
+    },
+  };
+
+  const server = new GameServer({
+    port: 0,
+    tickMs: 50,
+    speed: 46_800,
+    minPlayers: 2,
+    maxPlayers: 2,
+    maxWinners: 1,
+    receiptWriter: writer,
+    log: () => {},
+  });
+  const { url } = await server.listen();
+
+  try {
+    const ada = await TestClient.connect(url);
+    const welcome = await ada.waitFor("welcome");
+    ada.send({
+      type: "create_room",
+      scenarioId: welcome.scenarios[0]?.id ?? "",
+      displayName: "Ada",
+      maxPlayers: 2,
+    });
+    const created = await ada.waitFor("room_state");
+    const roomId = created.room.id;
+
+    const bo = await TestClient.connect(url);
+    await bo.waitFor("welcome");
+    bo.send({ type: "join_room", roomId, displayName: "Bo" });
+    await bo.waitFor("room_state");
+
+    ada.send({ type: "start_game" });
+    const over = await ada.waitFor("game_over", 20_000);
+    const memo = await bo.waitFor("memo_receipt", 5_000);
+
+    assert.equal(memo.roomId, roomId);
+    assert.equal(memo.receipt.status, "sent");
+    assert.equal(memo.receipt.signature, signature);
+    assert.equal(memo.receipt.explorerUrl, `https://explorer.solana.com/tx/${signature}?cluster=devnet`);
+    assert.match(memo.receipt.standingsHash, /^[0-9a-f]{64}$/);
+    assert.match(memo.receipt.memo, new RegExp(`room=${roomId}`));
+    assert.equal(memo.receipt.playerCount, 2);
+    assert.equal(memo.receipt.round, over.roundsPlayed);
+
+    assert.equal(captured.length, 1, "the receipt is written once per room");
+    assert.equal(captured[0]?.standings.length, 2, "eliminated players are part of the hash");
+    assert.deepEqual(
+      captured[0]?.standings.map((row) => row.finalRank),
+      [1, 2],
+    );
+
+    await Promise.all([ada.close(), bo.close()]);
   } finally {
     await server.close();
   }

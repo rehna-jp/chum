@@ -1,6 +1,7 @@
 import type {
   CutMessage,
   GameOverMessage,
+  MemoReceipt,
   PortfolioFill,
   PortfolioMark,
   PublicPriceMark,
@@ -8,8 +9,10 @@ import type {
   PublicRoomSummary,
   PublicRevealedPlayer,
   RiskReport,
+  RoomMode,
   ServerErrorCode,
   ServerMessage,
+  StormRoundState,
   WelcomeMessage,
 } from "@chum/protocol";
 
@@ -19,6 +22,14 @@ export interface RoomMarkPoint {
   priceUsd: number;
   holding: boolean;
   markAgeMs: number;
+  /** Coingecko reserve snapshot before any storm contraction. */
+  baseLiquidityUsd: number;
+  /** Effective pool liquidity for this round (storm-reduced when active). */
+  liquidityUsd: number;
+  /** 24h-equivalent realized volatility (%) from trailing Coingecko OHLCV, or null while warming up. */
+  realizedVolatilityPct: number | null;
+  volatilitySampleCount: number;
+  storm: StormRoundState;
 }
 
 export interface RoomFillEntry {
@@ -53,6 +64,8 @@ export interface RoomClientState {
   activeReveal: CutMessage | null;
   eliminatedByPlayerId: Record<string, EliminatedRecord>;
   gameOver: GameOverMessage | null;
+  /** Devnet Memo receipt sent after game_over, if one has arrived. */
+  memoReceipt: MemoReceipt | null;
   riskReport: RiskReport | null;
   events: RoomEventEntry[];
   serverError: { code: ServerErrorCode | string; message: string; requestType?: string } | null;
@@ -74,14 +87,27 @@ export const INITIAL_ROOM_CLIENT_STATE: RoomClientState = {
   activeReveal: null,
   eliminatedByPlayerId: {},
   gameOver: null,
+  memoReceipt: null,
   riskReport: null,
   events: [],
   serverError: null,
   clockOffsetMs: 0,
 };
 
-function appendMark(history: RoomMarkPoint[], round: number, mark: PublicPriceMark): RoomMarkPoint[] {
-  if (history.some((point) => point.round === round)) return history;
+function appendMark(
+  history: RoomMarkPoint[],
+  round: number,
+  mark: PublicPriceMark,
+  mode: RoomMode = "replay",
+): RoomMarkPoint[] {
+  if (mark.priceUsd === null || !Number.isFinite(mark.priceUsd) || mark.priceUsd <= 0) {
+    return history;
+  }
+  const duplicate =
+    mode === "live"
+      ? history.some((point) => point.round === round && point.scenarioTime === mark.scenarioTime)
+      : history.some((point) => point.round === round);
+  if (duplicate) return history;
   return [
     ...history,
     {
@@ -90,8 +116,62 @@ function appendMark(history: RoomMarkPoint[], round: number, mark: PublicPriceMa
       priceUsd: mark.priceUsd,
       holding: mark.holding,
       markAgeMs: mark.markAgeMs,
+      baseLiquidityUsd: mark.baseLiquidityUsd,
+      liquidityUsd: mark.liquidityUsd,
+      realizedVolatilityPct: mark.realizedVolatilityPct,
+      volatilitySampleCount: mark.volatilitySampleCount,
+      storm: mark.storm,
     },
-  ].sort((a, b) => a.round - b.round);
+  ].sort((a, b) => {
+    if (mode === "live") {
+      const timeDiff = Date.parse(a.scenarioTime) - Date.parse(b.scenarioTime);
+      if (Number.isFinite(timeDiff) && timeDiff !== 0) return timeDiff;
+    }
+    return a.round - b.round;
+  });
+}
+
+function appendLiveStatusEvent(
+  events: RoomEventEntry[],
+  mark: PublicPriceMark,
+  serverTime: string,
+): RoomEventEntry[] {
+  const twap = mark.twap;
+  if (!twap || twap.available || twap.reason === "warming_up") return events;
+  const id = `live-${twap.reason}-${twap.newestSampleAt ?? mark.candleTimestamp}`;
+  if (events.some((entry) => entry.id === id)) return events;
+  return appendEvent(events, {
+    id,
+    kind: "warn",
+    text: twap.message ?? "Live Coingecko TWAP mark is unavailable.",
+    serverTime,
+  });
+}
+
+/**
+ * Adds one room-feed entry the first time a seeded storm is observed. The
+ * `triggerRound` key makes it idempotent across `room_state` re-broadcasts.
+ */
+function appendStormEvent(
+  events: RoomEventEntry[],
+  mark: PublicPriceMark,
+  serverTime: string,
+): RoomEventEntry[] {
+  const storm = mark.storm;
+  if (!storm.active || storm.triggerRound === null) return events;
+  const id = `storm-${storm.triggerRound}`;
+  if (events.some((entry) => entry.id === id)) return events;
+  const vol =
+    storm.triggeredByVolatilityPct === null
+      ? "unknown"
+      : `${storm.triggeredByVolatilityPct.toFixed(1)}%`;
+  const rounds = `${storm.roundsRemaining} round${storm.roundsRemaining === 1 ? "" : "s"}`;
+  return appendEvent(events, {
+    id,
+    kind: "warn",
+    text: `Volatility storm: 24h realized volatility ${vol} from Coingecko OHLCV → effective liquidity ${storm.liquidityMultiplier.toFixed(2)}× for ${rounds}.`,
+    serverTime,
+  });
 }
 
 function appendEvent(events: RoomEventEntry[], entry: RoomEventEntry): RoomEventEntry[] {
@@ -205,7 +285,7 @@ export function reduceRoomClientState(
           const nextRound = message.room.round;
           const baseMarks = sameRoom ? state.markHistory : [];
           const markHistory = nextRound
-            ? appendMark(baseMarks, nextRound.round, nextRound.mark)
+            ? appendMark(baseMarks, nextRound.round, nextRound.mark, message.room.mode)
             : baseMarks;
           const portfolio = message.room.you?.portfolio ?? (sameRoom ? state.portfolio : null);
           const riskReport =
@@ -214,6 +294,13 @@ export function reduceRoomClientState(
               : sameRoom
                 ? state.riskReport
                 : null;
+          const baseEvents = sameRoom ? state.events : [];
+          const withStorm = nextRound
+            ? appendStormEvent(baseEvents, nextRound.mark, message.serverTime)
+            : baseEvents;
+          const events = nextRound
+            ? appendLiveStatusEvent(withStorm, nextRound.mark, message.serverTime)
+            : withStorm;
 
           return {
             ...state,
@@ -232,8 +319,9 @@ export function reduceRoomClientState(
             activeReveal: sameRoom ? state.activeReveal : null,
             eliminatedByPlayerId: sameRoom ? state.eliminatedByPlayerId : {},
             gameOver: sameRoom ? state.gameOver : null,
+            memoReceipt: sameRoom ? state.memoReceipt : null,
             riskReport,
-            events: sameRoom ? state.events : [],
+            events,
             serverError: null,
             clockOffsetMs,
           };
@@ -254,6 +342,7 @@ export function reduceRoomClientState(
             scenarioTime: message.mark.scenarioTime,
             mark: message.mark,
           };
+          const withStorm = appendStormEvent(state.events, message.mark, message.serverTime);
           return {
             ...state,
             room: {
@@ -261,7 +350,40 @@ export function reduceRoomClientState(
               status: "running",
               round: nextRoundState,
             },
-            markHistory: appendMark(state.markHistory, message.round, message.mark),
+            markHistory: appendMark(state.markHistory, message.round, message.mark, state.room.mode),
+            events: appendLiveStatusEvent(withStorm, message.mark, message.serverTime),
+            clockOffsetMs,
+          };
+        }
+
+        case "live_mark": {
+          if (!state.room || state.room.id !== message.roomId || !state.room.round) {
+            return { ...state, clockOffsetMs };
+          }
+          return {
+            ...state,
+            room: {
+              ...state.room,
+              round: {
+                ...state.room.round,
+                scenarioTime: message.mark.scenarioTime,
+                mark: message.mark,
+              },
+            },
+            markHistory: appendMark(state.markHistory, message.round, message.mark, state.room.mode),
+            events: appendLiveStatusEvent(state.events, message.mark, message.serverTime),
+            clockOffsetMs,
+          };
+        }
+
+        case "live_status": {
+          if (!state.welcome) return { ...state, clockOffsetMs };
+          return {
+            ...state,
+            welcome: {
+              ...state.welcome,
+              live: message.live,
+            },
             clockOffsetMs,
           };
         }
@@ -361,6 +483,28 @@ export function reduceRoomClientState(
               text: winnerNames
                 ? `Game over after ${message.roundsPlayed} rounds. Winners: ${winnerNames}.`
                 : `Game over after ${message.roundsPlayed} rounds.`,
+              serverTime: message.serverTime,
+            }),
+            clockOffsetMs,
+          };
+        }
+
+        case "memo_receipt": {
+          if (!state.room || state.room.id !== message.roomId) return { ...state, clockOffsetMs };
+          const receipt = message.receipt;
+          const text =
+            receipt.status === "sent" && receipt.signature !== null
+              ? `Devnet memo receipt confirmed: ${receipt.signature.slice(0, 8)}… (sha256 ${receipt.standingsHash.slice(0, 8)}…).`
+              : receipt.status === "failed"
+                ? `Devnet memo receipt failed: ${receipt.error ?? "unknown RPC error"}.`
+                : `No devnet memo receipt: ${receipt.error ?? "not configured"}.`;
+          return {
+            ...state,
+            memoReceipt: receipt,
+            events: appendEvent(state.events, {
+              id: `memo-receipt-${message.serverTime}`,
+              kind: receipt.status === "sent" ? "info" : "warn",
+              text,
               serverTime: message.serverTime,
             }),
             clockOffsetMs,

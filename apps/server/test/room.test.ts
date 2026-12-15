@@ -579,3 +579,34 @@ test("volatility storms reduce effective liquidity, raise slippage, never alter 
     assert.equal(postStormLiquidityUsd, scenario.token.liquidityUsd, "liquidity recovers after storm ends");
   }
 });
+
+test("final results cover every seated player and freeze eliminated marks", () => {
+  const { room, runToEnd } = harness(6);
+  assert.equal(room.finalResults.length, 0, "no receipt payload before the game ends");
+  runToEnd();
+
+  const results = room.finalResults;
+  assert.equal(results.length, 6, "survivors plus every eliminated player");
+  assert.deepEqual(
+    results.map((row) => row.finalRank),
+    [1, 2, 3, 4, 5, 6],
+    "final placement is sequential",
+  );
+  assert.equal(results.filter((row) => row.alive).length, 3, "last three players win");
+  assert.deepEqual(
+    results.filter((row) => row.alive).map((row) => row.finalRank),
+    [1, 2, 3],
+  );
+
+  for (const row of results.slice(3)) {
+    assert.equal(row.alive, false);
+    assert.ok(row.eliminatedRound !== null && row.eliminatedRound >= 1);
+    assert.ok(Number.isFinite(row.equityUsd));
+  }
+  const eliminatedRounds = results.slice(3).map((row) => row.eliminatedRound ?? 0);
+  assert.deepEqual(
+    eliminatedRounds,
+    [...eliminatedRounds].sort((a, b) => b - a),
+    "whoever lasted longest is placed first among the eliminated",
+  );
+});

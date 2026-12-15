@@ -17,6 +17,7 @@
     "replay:build": "npm run build --workspace @chum/core && tsx packages/data/scripts/build-replay.ts",
     "replay:play": "npm run build --workspace @chum/core && tsx packages/data/scripts/play-replay.ts",
     "market:snapshot": "npm run build --workspace @chum/core && tsx packages/data/scripts/build-market.ts",
+    "authorities:check": "npm run build --workspace @chum/core && tsx packages/data/scripts/check-authorities.ts",
     "typecheck": "npm run build && npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck",
     "test": "npm run test --workspaces --if-present",

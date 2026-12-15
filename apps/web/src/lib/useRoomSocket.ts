@@ -6,6 +6,7 @@ import {
   encodeMessage,
   type ClientMessage,
   type CutMessage,
+  type RoomMode,
   type TradeSide,
 } from "@chum/protocol";
 import { INITIAL_ROOM_CLIENT_STATE, reduceRoomClientState } from "./room-state";
@@ -216,11 +217,26 @@ export function useRoomSocket(initialUrl: string, initialRoomParam?: string) {
   const refreshRooms = useCallback(() => send({ type: "list_rooms" }), [send]);
 
   const createRoom = useCallback(
-    (input: { scenarioId: string; displayName?: string; maxPlayers?: number }) => {
+    (input: {
+      mode?: RoomMode;
+      scenarioId?: string;
+      mint?: string;
+      displayName?: string;
+      maxPlayers?: number;
+    }) => {
       if (input.displayName) saveDisplayName(input.displayName);
+      if (input.mode === "live") {
+        return send({
+          type: "create_room",
+          mode: "live",
+          mint: input.mint ?? "",
+          ...(input.displayName ? { displayName: input.displayName } : {}),
+          ...(input.maxPlayers !== undefined ? { maxPlayers: input.maxPlayers } : {}),
+        });
+      }
       return send({
         type: "create_room",
-        scenarioId: input.scenarioId,
+        scenarioId: input.scenarioId ?? "",
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.maxPlayers !== undefined ? { maxPlayers: input.maxPlayers } : {}),
       });

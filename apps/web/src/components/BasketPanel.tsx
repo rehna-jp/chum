@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import type { BasketCandidateView } from "@/lib/types";
+import type { AuthorityCheckView, AuthoritySourceView, BasketCandidateView } from "@/lib/types";
 import {
   authorityLabel,
   formatAge,
+  formatDateTime,
   formatPrice,
   formatPctUnsigned,
   formatUsdCompact,
@@ -57,6 +58,83 @@ function Authority({ label, active }: { label: string; active: boolean | null })
       <span className="text-muted">{label} </span>
       <span className={`font-semibold ${tone}`}>{authorityLabel(active)}</span>
     </span>
+  );
+}
+
+function chainAuthority(value: string | null): string {
+  return value === null ? "revoked" : `active (${shortAddress(value, 4)})`;
+}
+
+function authorityDetail(check: AuthorityCheckView): string {
+  if (check.status === "error") {
+    return `On-chain check failed: ${check.error ?? "unknown RPC error"}. No match is claimed.`;
+  }
+  const side = (name: string, value: AuthorityCheckView["mintAuthority"]): string => {
+    if (value === null) return `${name}: not checked`;
+    const cg =
+      value.coingeckoActive === null
+        ? "unknown"
+        : value.coingeckoActive
+          ? "active"
+          : "revoked";
+    return `${name}: Coingecko ${cg} · RPC ${chainAuthority(value.onchainAuthority)}`;
+  };
+  return [
+    side("Mint", check.mintAuthority),
+    side("Freeze", check.freezeAuthority),
+    check.tokenProgram === null ? "" : `Program ${check.tokenProgram}`,
+    "Read from the mint account via Solana RPC; current at the fetch time shown above.",
+  ]
+    .filter((line) => line.length > 0)
+    .join(". ");
+}
+
+/** The spec 6.7 badge: does the chain agree with Coingecko Token Info? */
+function OnchainBadge({ check }: { check: AuthorityCheckView | null }) {
+  if (check === null) {
+    return (
+      <span className="whitespace-nowrap rounded border border-line bg-paper px-1.5 py-0.5 text-[10px] font-medium text-muted">
+        on-chain not checked
+      </span>
+    );
+  }
+  const style =
+    check.overall === "match"
+      ? "border-accent/30 bg-accent-soft text-accent"
+      : check.overall === "mismatch"
+        ? "border-danger/30 bg-danger-soft text-danger"
+        : "border-warn/30 bg-warn-soft text-warn";
+  const label =
+    check.overall === "match"
+      ? "on-chain ✓ match"
+      : check.overall === "mismatch"
+        ? "on-chain ✗ mismatch"
+        : check.overall === "error"
+          ? "on-chain unavailable"
+          : "on-chain · CG unknown";
+  return (
+    <span
+      title={authorityDetail(check)}
+      className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${style}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+function AuthorityProvenance({ source }: { source: AuthoritySourceView | null }) {
+  if (source === null) return null;
+  const total = source.checkedCount + source.errorCount;
+  return (
+    <p className="text-[11px] leading-relaxed text-muted">
+      <span className="font-semibold text-ink">Solana RPC check</span> · {source.checkedCount}/
+      {total} mint accounts read on {source.network} via{" "}
+      <span className="num">{source.rpcHost}</span> at{" "}
+      <span className="num">{formatDateTime(source.generatedAt)}</span>. {source.matchCount} match,{" "}
+      {source.mismatchCount} mismatch, {source.uncheckedCount} Coingecko unknown, {source.errorCount}{" "}
+      RPC error{source.errorCount === 1 ? "" : "s"}. A match means Coingecko Token Info and the mint
+      account agree; hover a badge for both values.
+    </p>
   );
 }
 
@@ -125,6 +203,7 @@ function CandidateRow({ candidate }: { candidate: BasketCandidateView }) {
               {honeypotLabel(metrics.isHoneypot)}
             </span>
           </span>
+          <OnchainBadge check={candidate.authorityCheck} />
         </div>
 
         <span className="hidden justify-self-end text-muted transition-transform group-hover:translate-x-0.5 sm:block" aria-hidden>
@@ -160,7 +239,15 @@ function CandidateRow({ candidate }: { candidate: BasketCandidateView }) {
   );
 }
 
-export function BasketPanel({ candidates }: { candidates: BasketCandidateView[] }) {
+export function BasketPanel({
+  candidates,
+  authoritySource,
+  authorityError,
+}: {
+  candidates: BasketCandidateView[];
+  authoritySource: AuthoritySourceView | null;
+  authorityError: string | null;
+}) {
   const [filter, setFilter] = useState<Filter>("all");
   const counts = useMemo(
     () => ({
@@ -201,6 +288,19 @@ export function BasketPanel({ candidates }: { candidates: BasketCandidateView[] 
           <Attribution />
         </div>
       </div>
+
+      {(authoritySource !== null || authorityError !== null) && (
+        <div className="border-b border-line bg-[#fafaf7] px-4 py-2.5 sm:px-5">
+          {authorityError !== null ? (
+            <p className="text-[11px] leading-relaxed text-danger">
+              The committed on-chain authority check could not be read: {authorityError} No
+              match badge is shown for any candidate.
+            </p>
+          ) : (
+            <AuthorityProvenance source={authoritySource} />
+          )}
+        </div>
+      )}
 
       <div className="hidden grid-cols-[minmax(0,1.7fr)_84px_repeat(4,minmax(0,0.8fr))_20px] gap-x-4 border-b border-line bg-[#fafaf7] px-5 py-2 sm:grid">
         <span className="label">Token</span>

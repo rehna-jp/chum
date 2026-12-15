@@ -23,7 +23,9 @@ Usage: npm run bots -- [options]
 
   --url <ws url>       Server WebSocket URL (default ws://127.0.0.1:8787)
   --players <n>        Number of bots to seat (default 8)
+  --mode <mode>        replay (default) or live
   --scenario <id>      Replay scenario (default: the crash room)
+  --mint <mint>        Live token mint (default: first admitted market)
   --timeout-ms <n>     Give up after this long (default 480000)
   --verbose            Log rejected orders and every join
   --help               Show this help
@@ -32,7 +34,9 @@ Usage: npm run bots -- [options]
 interface RunOptions {
   url: string;
   players: number;
+  mode: "replay" | "live";
   scenarioId: string | null;
+  mint: string | null;
   timeoutMs: number;
   verbose: boolean;
 }
@@ -44,10 +48,17 @@ async function main(): Promise<void> {
     return;
   }
 
+  const rawMode = readFlag(args, "mode") ?? "replay";
+  if (rawMode !== "replay" && rawMode !== "live") {
+    throw new Error(`--mode must be "replay" or "live" (got "${rawMode}")`);
+  }
+
   const options: RunOptions = {
     url: readFlag(args, "url") ?? process.env["CHUM_SERVER_URL"] ?? "ws://127.0.0.1:8787",
     players: Math.max(2, Math.trunc(readNumberFlag(args, "players", 8))),
+    mode: rawMode,
     scenarioId: readFlag(args, "scenario") ?? null,
+    mint: readFlag(args, "mint") ?? null,
     timeoutMs: readNumberFlag(args, "timeout-ms", 8 * 60_000),
     verbose: readBoolFlag(args, "verbose"),
   };
@@ -81,22 +92,6 @@ async function run(options: RunOptions, bots: Bot[]): Promise<number> {
   bots.push(host);
 
   const welcome = await host.connect();
-  const scenarioId =
-    options.scenarioId ??
-    welcome.scenarios.find((scenario) => scenario.kind === "crash")?.id ??
-    welcome.scenarios[0]?.id;
-
-  if (scenarioId === undefined) {
-    process.stderr.write("The server offers no replay scenarios.\n");
-    return 1;
-  }
-  if (!welcome.scenarios.some((scenario) => scenario.id === scenarioId)) {
-    process.stderr.write(
-      `Unknown scenario "${scenarioId}". Server has: ${welcome.scenarios.map((scenario) => scenario.id).join(", ")}\n`,
-    );
-    return 1;
-  }
-
   const players = Math.max(options.players, welcome.limits.minPlayers);
   if (players !== options.players) {
     process.stdout.write(
@@ -104,7 +99,45 @@ async function run(options: RunOptions, bots: Bot[]): Promise<number> {
     );
   }
 
-  host.createRoom(scenarioId, players);
+  if (options.mode === "live") {
+    const live = welcome.live;
+    if (!live || !live.enabled) {
+      process.stderr.write(
+        `Live mode unavailable: ${live?.reason ?? "not enabled on server"}. Use Replay mode (default).\n`,
+      );
+      return 1;
+    }
+    const mint = options.mint ?? live.markets[0]?.mint;
+    if (mint === undefined) {
+      process.stderr.write("The server offers no admitted Live markets.\n");
+      return 1;
+    }
+    if (!live.markets.some((market) => market.mint === mint)) {
+      process.stderr.write(
+        `Unknown live mint "${mint}". Server has: ${live.markets.map((market) => market.mint).join(", ")}\n`,
+      );
+      return 1;
+    }
+    host.createLiveRoom(mint, players);
+  } else {
+    const scenarioId =
+      options.scenarioId ??
+      welcome.scenarios.find((scenario) => scenario.kind === "crash")?.id ??
+      welcome.scenarios[0]?.id;
+
+    if (scenarioId === undefined) {
+      process.stderr.write("The server offers no replay scenarios.\n");
+      return 1;
+    }
+    if (!welcome.scenarios.some((scenario) => scenario.id === scenarioId)) {
+      process.stderr.write(
+        `Unknown scenario "${scenarioId}". Server has: ${welcome.scenarios.map((scenario) => scenario.id).join(", ")}\n`,
+      );
+      return 1;
+    }
+    host.createRoom(scenarioId, players);
+  }
+
   await waitUntil(() => host.room !== null, 10_000, "the room to be created");
   const room = host.room;
   if (room === null) return 1;

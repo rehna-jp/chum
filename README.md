@@ -7,9 +7,8 @@ fill and result comes from real Coingecko data. All money is paper.
 
 > Status: build order steps 1–6 (Coingecko client, fill engine, basket filter, WebSocket game
 > server + bots, basket/token/trade-ticket screens, multiplayer `/play` Replay room UI, devnet
-> Solana wallet sign-in and the post-game risk report) are done. Volatility storms ship in the
-> game core and server (seeded schedule, volatility-scaled liquidity) with the UI reveal still to
-> come; README polish and the demo video remain (see `docs/PROGRESS.md`).
+> Solana wallet sign-in, post-game risk report and volatility storms) are done. README polish and
+> the demo video remain (see `docs/PROGRESS.md`).
 
 ## Setup
 
@@ -34,6 +33,7 @@ never printed or included in logs, URLs or error messages.
 | `npm run replay:build` | Fetch the two approved Replay windows from Coingecko and cache them in `data/replays/` |
 | `npm run replay:play` | Print a cached scenario tick by tick at accelerated speed |
 | `npm run market:snapshot` | Build `data/market/latest.json` (basket report + prices + hourly candles) for `apps/web` |
+| `npm run authorities:check` | Read mint/freeze authority from each basket mint on Solana RPC and write `data/market/authorities.json` |
 | `npm run dev:server` | Build the packages, then run the WebSocket game server |
 | `npm run bots` | Play a full game headlessly against a running server |
 | `npm test` | Unit tests: fill engine, portfolio/cuts, RNG, basket checks, market snapshot, Replay playback, protocol validation, room invariants, real-socket game |
@@ -138,6 +138,18 @@ How the data layer behaves:
   report, `/onchain/simple/networks/{network}/token_price/{addresses}`, and hourly pool OHLCV.
   `apps/web` reads that validated snapshot server-side, so the Pro key never reaches the browser and
   every number keeps its fetch timestamp.
+- **Live mode (optional, Replay stays default).** When `COINGECKO_API_KEY` is configured on the
+  server and a Live room is open, `LivePriceFeed` polls
+  `/onchain/simple/networks/{network}/token_price/{addresses}` in one batched call every 3s with
+  1-interval TTL caching, request spacing, and exponential backoff on failures. Marks use a short
+  15s TWAP (minimum 3 samples) and the minimum pool reserve observed in the window to resist
+  thin-pool spikes; if data is warming up, missing, rate-limited, or stale, the mark becomes
+  unavailable with a clear error state instead of carrying forward a stale price.
+- **Authority cross-check.** Coingecko Token Info is the *expected* authority state; Solana RPC is
+  the *observed* state. `npm run authorities:check` reads both into
+  `data/market/authorities.json` (committed), so the basket panel can show a match badge without any
+  RPC call on page load. Coingecko returning `null` for an authority is treated as **unknown**, never
+  as a match — the badge then reads `CG unknown` and the mismatch count stays honest.
 - **Attribution.** `Data provided by CoinGecko` is shown wherever Coingecko data appears; the
   constant lives in `packages/core/src/config.ts`.
 
@@ -286,13 +298,38 @@ flags and the module layout.
   server verifies the Ed25519 signature via `tweetnacl` and `@solana/web3.js` (`PublicKey`), rotates
   the nonce to block replays, and ties the verified public key to the player's session and seat
   (including reconnects). No private keys ever exist on the server.
-- **Mint & freeze authority checks:** Mint and freeze authority status comes from Coingecko's token
-  info (`mint_authority`, `freeze_authority`) and is one of the basket checks — active or unknown
-  authority rejects a token. The Solana network id `solana` used by those calls is confirmed by the
-  API's own resource ids (`solana_<mint>`).
+- **Mint & freeze authority checks (Coingecko + on-chain):** Coingecko's token info
+  (`mint_authority`, `freeze_authority`) supplies the *expected* state and is one of the basket
+  checks — active or unknown authority rejects a token. The Solana network id `solana` used by those
+  calls is confirmed by the API's own resource ids (`solana_<mint>`).
+  `npm run authorities:check` independently reads each basket mint account from Solana
+  **mainnet-beta** with `getAccountInfo` (`jsonParsed`), comparing the live `mintAuthority` /
+  `freezeAuthority` against Coingecko. It writes `data/market/authorities.json` (committed, with the
+  fetch time, RPC host and a note), and the basket panel renders `on-chain ✓ match`,
+  `✗ mismatch`, `CG unknown`, `unavailable` or `not checked` per token with hover details. Coingecko
+  `null` is treated as unknown and can never produce a match. Latest run: 12 mints checked, 8
+  matches, 0 mismatches, 4 Coingecko-unknown. The check is read-only and signs nothing.
+- **Memo receipt at game end (devnet only):** when the server broadcasts `game_over`, it hashes the
+  canonical final standings (`canonicalStandingsPayload` in `packages/core/src/receipt.ts`: every
+  seated player, survivors first, eliminated players by latest elimination, fixed 6-decimal amounts,
+  display names excluded) with sha256 and writes one public Memo transaction
+  (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) on devnet:
 
-Planned and not yet implemented: an independent on-chain mint/freeze authority check (a "Should"
-item), an optional devnet entry vault, and a devnet memo receipt with the final standings.
+  ```
+  chum/v1 room=<roomId> standings=sha256:<hash> round=<n>/<total> players=<n>
+  ```
+
+  The receipt is a separate `memo_receipt` server message after `game_over`, so it never blocks the
+  finish path. The winner screen shows the memo text, hash, program, fee payer, signature and a
+  Solana Explorer link (`?cluster=devnet`). Signer resolution is `CHUM_MEMO_SECRET_KEY` (64-byte JSON
+  array) → `CHUM_MEMO_KEYPAIR` (path) → `~/.config/solana/id.json`; RPC is `CHUM_MEMO_RPC_URL`
+  (default `https://api.devnet.solana.com`) and `CHUM_MEMO_RECEIPTS=off` disables writes. A missing,
+  unfunded or rejected signer yields an honest `unavailable`/`failed` receipt carrying the same hash
+  and reason — **no signature is ever fabricated**. A real devnet write was verified during the
+  build: tx `3yw9LBuZin9cQiFTvoLEJ91iKj3YaUDi4mbMyTniCCzbs5SJD3uJqtwEm6MeBPfyokpWn7hogrKQtYr8nTGF2LNu`.
+
+Still planned and not implemented: an optional devnet entry vault (a "Could" item). Every Solana
+write in this project is on devnet; nothing touches mainnet or real funds.
 
 ## Ground rules
 

@@ -7,7 +7,7 @@ import {
   type PortfolioMark,
   type TradeSide,
 } from "@chum/core";
-import type { PublicPriceMark, PublicTokenSummary } from "@chum/protocol";
+import type { PublicPriceMark, PublicTokenSummary, RoomMode } from "@chum/protocol";
 import { Attribution } from "@/components/Attribution";
 import {
   formatDateTime,
@@ -21,6 +21,7 @@ import {
 import type { RoomFillEntry } from "@/lib/room-state";
 
 interface RoomTradeTicketProps {
+  mode?: RoomMode;
   token: PublicTokenSummary;
   mark: PublicPriceMark;
   round: number;
@@ -85,6 +86,7 @@ function Row({
 }
 
 export function RoomTradeTicket({
+  mode = "replay",
   token,
   mark,
   round,
@@ -104,13 +106,19 @@ export function RoomTradeTicket({
   const [showReceipt, setShowReceipt] = useState(false);
 
   const openPosition = portfolio?.positions.find((pos) => pos.mint === token.mint) ?? null;
-  const capUsd = mark.liquidityUsd * MAX_POSITION_FRACTION_OF_LIQUIDITY;
+  const markAvailable =
+    mark.priceUsd !== null &&
+    Number.isFinite(mark.priceUsd) &&
+    mark.priceUsd > 0 &&
+    mark.liquidityUsd > 0 &&
+    mark.twap?.available !== false;
+  const capUsd = markAvailable ? mark.liquidityUsd * MAX_POSITION_FRACTION_OF_LIQUIDITY : 0;
 
   const trimmed = amount.trim();
   const sizeUsd = trimmed === "" ? Number.NaN : Number(trimmed.replace(/,/g, ""));
 
   const preview = useMemo(() => {
-    if (trimmed === "") return null;
+    if (!markAvailable || mark.priceUsd === null || trimmed === "") return null;
     return priceFill({
       side,
       sizeUsd,
@@ -120,7 +128,7 @@ export function RoomTradeTicket({
       source: mark.source,
       timestamp: mark.scenarioTime,
     });
-  }, [trimmed, side, sizeUsd, mark.priceUsd, mark.liquidityUsd, feeRate, mark.source, mark.scenarioTime]);
+  }, [markAvailable, trimmed, side, sizeUsd, mark.priceUsd, mark.liquidityUsd, feeRate, mark.source, mark.scenarioTime]);
 
   const balanceBlock = useMemo(() => {
     if (!preview?.ok) return null;
@@ -239,21 +247,22 @@ export function RoomTradeTicket({
                 {side === "buy" ? (
                   <button
                     type="button"
+                    disabled={!markAvailable}
                     onClick={() => {
                       const maxBuy = maxAffordableBuyNotional(cashUsd, mark.liquidityUsd, feeRate);
                       setAmount(maxBuy > 0 ? maxBuy.toFixed(2) : "0");
                       onClearOrderError();
                     }}
-                    className="rounded-lg border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-[#c9c9c4] hover:text-ink"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-[#c9c9c4] hover:text-ink disabled:opacity-40"
                   >
                     Max buy
                   </button>
                 ) : (
                   <button
                     type="button"
-                    disabled={!openPosition || openPosition.units <= 0}
+                    disabled={!markAvailable || !openPosition || openPosition.units <= 0 || mark.priceUsd === null}
                     onClick={() => {
-                      if (!openPosition) return;
+                      if (!openPosition || mark.priceUsd === null) return;
                       const sellNotional = Math.min(openPosition.units * mark.priceUsd, capUsd);
                       setAmount(String(sellNotional));
                       onClearOrderError();
@@ -272,11 +281,45 @@ export function RoomTradeTicket({
                 <span className="text-[10px] text-muted">before confirming</span>
               </div>
 
-              {trimmed === "" && (
+              {mark.storm.active && (
+                <div className="mb-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-[11px] leading-relaxed text-danger">
+                  <span className="font-bold">Volatility storm.</span> Effective pool liquidity is{" "}
+                  <span className="num font-bold">
+                    {mark.storm.liquidityMultiplier.toFixed(2)}×
+                  </span>{" "}
+                  the {formatUsdCompact(mark.baseLiquidityUsd)} snapshot (
+                  {formatUsdCompact(mark.liquidityUsd)}), so slippage is higher until round{" "}
+                  {mark.storm.endsAtRound}. Triggered at{" "}
+                  <span className="num font-bold">
+                    {(mark.storm.triggeredByVolatilityPct ?? 0).toFixed(1)}%
+                  </span>{" "}
+                  24h realized volatility from Coingecko OHLCV. Prices are unchanged.
+                </div>
+              )}
+
+              {!markAvailable ? (
+                <div
+                  className={`rounded-lg px-3 py-2.5 text-xs leading-relaxed ${
+                    mark.twap?.reason === "warming_up" || mark.twap?.reason === "no_samples"
+                      ? "bg-warn-soft text-warn"
+                      : "bg-danger-soft text-danger"
+                  }`}
+                >
+                  <p className="font-semibold">
+                    {mark.twap?.reason === "warming_up" || mark.twap?.reason === "no_samples"
+                      ? "Live TWAP warming up"
+                      : "Mark unavailable — orders paused"}
+                  </p>
+                  <p className="mt-0.5">
+                    {mark.twap?.message ??
+                      "No valid CoinGecko TWAP mark is available right now. Prices are never fabricated."}
+                  </p>
+                </div>
+              ) : trimmed === "" ? (
                 <p className="rounded-lg border border-dashed border-line bg-white px-3 py-2.5 text-xs text-muted">
                   Enter a paper USD amount above $0 to preview impact and fee.
                 </p>
-              )}
+              ) : null}
 
               {preview && !preview.ok && (
                 <div className="rounded-lg bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger">
@@ -304,7 +347,13 @@ export function RoomTradeTicket({
                     label={`Fee (${(preview.receipt.feeRate * 100).toFixed(2)}%)`}
                     value={formatUsd(preview.receipt.feeUsd)}
                   />
-                  <Row label="Pool liquidity" value={formatUsdCompact(preview.receipt.liquidityUsd)} />
+                  <Row
+                    label="Pool liquidity"
+                    value={formatUsdCompact(preview.receipt.liquidityUsd)}
+                    {...(mark.storm.active
+                      ? { hint: `${mark.storm.liquidityMultiplier.toFixed(2)}× storm` }
+                      : {})}
+                  />
                   <Row
                     label="Position cap"
                     value={formatUsdCompact(preview.receipt.positionCapUsd)}
@@ -405,7 +454,10 @@ export function RoomTradeTicket({
               <Row label="Cash after" value={formatUsd(lastReceipt.fill.cashAfterUsd)} />
               <Row label="Pool liquidity" value={formatUsdCompact(lastReceipt.fill.liquidityUsd)} />
               <Row label="Source" value={lastReceipt.fill.source} />
-              <Row label="Scenario time" value={formatDateTime(lastReceipt.fill.timestamp)} />
+              <Row
+                label={mode === "live" ? "Mark time" : "Scenario time"}
+                value={formatDateTime(lastReceipt.fill.timestamp)}
+              />
             </dl>
             <div className="mt-2 border-t border-line pt-2">
               <Attribution />

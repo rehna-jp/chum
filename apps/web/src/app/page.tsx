@@ -158,7 +158,11 @@ export default function HomePage() {
           </CheckPill>
         </div>
 
-        <BasketPanel candidates={basket.candidates} />
+        <BasketPanel
+          candidates={basket.candidates}
+          authoritySource={basket.authoritySource}
+          authorityError={basket.authorityError}
+        />
 
         <div className="flex flex-col gap-2 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
           <p>

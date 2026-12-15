@@ -3,8 +3,10 @@ import { test } from "node:test";
 import type {
   CutMessage,
   GameOverMessage,
+  MemoReceipt,
   PortfolioFill,
   PortfolioMark,
+  PublicPriceMark,
   PublicRoomState,
   RiskReport,
   WelcomeMessage,
@@ -171,6 +173,85 @@ test("room_state and round_started build markHistory without duplicates", () => 
   assert.equal(state.markHistory.length, 2);
   assert.equal(state.markHistory[1]?.holding, true);
   assert.equal(state.room?.round?.round, 2);
+});
+
+test("a seeded storm records volatility/liquidity and appends exactly one feed event", () => {
+  let state = reduceRoomClientState(INITIAL_ROOM_CLIENT_STATE, {
+    type: "server_message",
+    message: { type: "room_state", room: makeRoom(), serverTime: "2026-12-14T04:00:00.000Z" },
+  });
+
+  const stormMark: PublicPriceMark = {
+    mint: "MintPonke",
+    priceUsd: 0.24,
+    scenarioTime: "2026-12-11T20:40:00.000Z",
+    candleTimestamp: "2026-12-11T20:33:00.000Z",
+    markAgeMs: 0,
+    holding: false,
+    baseLiquidityUsd: 800_000,
+    liquidityUsd: 400_000,
+    realizedVolatilityPct: 42.3,
+    volatilitySampleCount: 30,
+    storm: {
+      active: true,
+      liquidityMultiplier: 0.5,
+      triggerRound: 2,
+      endsAtRound: 5,
+      roundsRemaining: 4,
+      triggeredByVolatilityPct: 42.3,
+      seed: "storm-seed",
+    },
+    source: "coingecko:replay",
+  };
+
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "round_started",
+      roomId: "ROOM1",
+      round: 2,
+      totalRounds: 38,
+      roundEndsAt: "2026-12-14T04:00:10.000Z",
+      nextCutRound: 19,
+      mark: stormMark,
+      serverTime: "2026-12-14T04:00:05.000Z",
+    },
+  });
+
+  const point = state.markHistory.find((entry) => entry.round === 2);
+  assert.equal(point?.storm.active, true);
+  assert.equal(point?.storm.liquidityMultiplier, 0.5);
+  assert.equal(point?.liquidityUsd, 400_000);
+  assert.equal(point?.baseLiquidityUsd, 800_000);
+  assert.equal(point?.realizedVolatilityPct, 42.3);
+  assert.equal(point?.volatilitySampleCount, 30);
+
+  const stormEvents = state.events.filter((event) => event.id === "storm-2");
+  assert.equal(stormEvents.length, 1);
+  assert.equal(stormEvents[0]?.kind, "warn");
+  assert.match(stormEvents[0]!.text, /42\.3%/);
+  assert.match(stormEvents[0]!.text, /0\.50×/);
+
+  // Re-broadcasting the same storm round must not duplicate the feed event.
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "room_state",
+      room: makeRoom({
+        round: {
+          round: 2,
+          totalRounds: 38,
+          roundEndsAt: "2026-12-14T04:00:10.000Z",
+          nextCutRound: 19,
+          progress: 0.03,
+          scenarioTime: stormMark.scenarioTime,
+          mark: stormMark,
+        },
+      }),
+      serverTime: "2026-12-14T04:00:06.000Z",
+    },
+  });
+  assert.equal(state.events.filter((event) => event.id === "storm-2").length, 1);
 });
 
 test("order_ack records fill receipt and updates viewer cash", () => {
@@ -436,4 +517,188 @@ test("risk_report stores the player's post-game report and clears when leaving",
 
   state = reduceRoomClientState(state, { type: "left_room" });
   assert.equal(state.riskReport, null);
+});
+
+test("memo_receipt is kept on the room and announced without hiding later state", () => {
+  let state = reduceRoomClientState(INITIAL_ROOM_CLIENT_STATE, {
+    type: "server_message",
+    message: { type: "room_state", room: makeRoom(), serverTime: "2026-12-14T04:00:00.000Z" },
+  });
+
+  const receipt: MemoReceipt = {
+    roomId: "ROOM1",
+    round: 38,
+    totalRounds: 38,
+    playerCount: 2,
+    cluster: "devnet",
+    status: "sent",
+    standingsHash: "a".repeat(64),
+    memo: `chum/v1 room=ROOM1 standings=sha256:${"a".repeat(64)} round=38/38 players=2`,
+    signature: "5".repeat(88),
+    explorerUrl: `https://explorer.solana.com/tx/${"5".repeat(88)}?cluster=devnet`,
+    feePayer: "FeePayer111",
+    programId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+    sentAt: "2026-12-14T04:10:00.000Z",
+    error: null,
+  };
+
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "memo_receipt",
+      roomId: "ROOM1",
+      receipt,
+      serverTime: "2026-12-14T04:10:00.500Z",
+    },
+  });
+
+  assert.equal(state.memoReceipt?.signature, receipt.signature);
+  const events = state.events.filter((event) => event.id.startsWith("memo-receipt-"));
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.kind, "info");
+  assert.match(events[0]!.text, /confirmed/i);
+
+  // A final room_state re-broadcast must not erase the receipt.
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: { type: "room_state", room: makeRoom({ status: "finished" }), serverTime: "2026-12-14T04:10:01.000Z" },
+  });
+  assert.equal(state.memoReceipt?.status, "sent");
+});
+
+test("live_mark updates chart points when priced and shows warning without fake zero when stale", () => {
+  const liveRoom = makeRoom({
+    mode: "live",
+    round: {
+      round: 1,
+      totalRounds: 12,
+      roundEndsAt: "2026-12-14T04:01:30.000Z",
+      nextCutRound: 6,
+      progress: 0,
+      scenarioTime: "2026-12-14T04:00:00.000Z",
+      mark: {
+        mint: "MintLive",
+        priceUsd: null,
+        scenarioTime: "2026-12-14T04:00:00.000Z",
+        candleTimestamp: "2026-12-14T04:00:00.000Z",
+        markAgeMs: 0,
+        holding: false,
+        baseLiquidityUsd: 0,
+        liquidityUsd: 0,
+        realizedVolatilityPct: null,
+        volatilitySampleCount: 0,
+        storm: {
+          active: false,
+          liquidityMultiplier: 1,
+          triggerRound: null,
+          endsAtRound: null,
+          roundsRemaining: 0,
+          triggeredByVolatilityPct: null,
+          seed: "none",
+        },
+        twap: {
+          available: false,
+          reason: "warming_up",
+          message: "Collecting live price observations: 1/3 in the 15s TWAP window.",
+          windowMs: 15_000,
+          sampleCount: 1,
+          minSamples: 3,
+          coverageMs: 0,
+          newestSampleAt: null,
+          newestSampleAgeMs: null,
+          lastError: null,
+        },
+        source: "coingecko:live-twap",
+      },
+    },
+  });
+
+  let state = reduceRoomClientState(INITIAL_ROOM_CLIENT_STATE, {
+    type: "server_message",
+    message: makeWelcome(),
+  });
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: { type: "room_state", room: liveRoom, serverTime: "2026-12-14T04:00:00.000Z" },
+  });
+  assert.equal(state.markHistory.length, 0, "warming_up mark must not plot a zero on the chart");
+
+  const pricedMark: PublicPriceMark = {
+    ...liveRoom.round!.mark,
+    priceUsd: 1.25,
+    scenarioTime: "2026-12-14T04:00:06.000Z",
+    candleTimestamp: "2026-12-14T04:00:06.000Z",
+    baseLiquidityUsd: 120_000,
+    liquidityUsd: 120_000,
+    twap: {
+      available: true,
+      reason: null,
+      message: null,
+      windowMs: 15_000,
+      sampleCount: 3,
+      minSamples: 3,
+      coverageMs: 6_000,
+      newestSampleAt: "2026-12-14T04:00:06.000Z",
+      newestSampleAgeMs: 0,
+      lastError: null,
+    },
+  };
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "live_mark",
+      roomId: "ROOM1",
+      round: 1,
+      mark: pricedMark,
+      serverTime: "2026-12-14T04:00:06.000Z",
+    },
+  });
+  assert.equal(state.markHistory.length, 1);
+  assert.equal(state.markHistory[0]?.priceUsd, 1.25);
+
+  // Second live_mark within the same round adds a second chart point at the new timestamp.
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "live_mark",
+      roomId: "ROOM1",
+      round: 1,
+      mark: { ...pricedMark, priceUsd: 1.3, scenarioTime: "2026-12-14T04:00:09.000Z" },
+      serverTime: "2026-12-14T04:00:09.000Z",
+    },
+  });
+  assert.equal(state.markHistory.length, 2);
+
+  // Stale fallback does not plot a synthetic point and emits one feed warning.
+  state = reduceRoomClientState(state, {
+    type: "server_message",
+    message: {
+      type: "live_mark",
+      roomId: "ROOM1",
+      round: 1,
+      mark: {
+        ...pricedMark,
+        priceUsd: null,
+        liquidityUsd: 0,
+        baseLiquidityUsd: 0,
+        scenarioTime: "2026-12-14T04:00:25.000Z",
+        twap: {
+          available: false,
+          reason: "stale",
+          message: "The newest live price is 16.0s old (limit 12s), so no mark is published.",
+          windowMs: 15_000,
+          sampleCount: 3,
+          minSamples: 3,
+          coverageMs: 0,
+          newestSampleAt: "2026-12-14T04:00:09.000Z",
+          newestSampleAgeMs: 16_000,
+          lastError: "Coingecko 429",
+        },
+      },
+      serverTime: "2026-12-14T04:00:25.000Z",
+    },
+  });
+  assert.equal(state.markHistory.length, 2);
+  assert.equal(state.room?.round?.mark.priceUsd, null);
+  assert.equal(state.events.filter((e) => e.id.startsWith("live-stale-")).length, 1);
 });

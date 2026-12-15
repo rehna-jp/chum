@@ -5,9 +5,11 @@ import Link from "next/link";
 import {
   cleanDisplayName,
   MAX_DISPLAY_NAME_LENGTH,
+  type PublicLiveMarket,
   type PublicRoomState,
   type PublicRoomSummary,
   type PublicScenarioSummary,
+  type RoomMode,
   type WelcomeMessage,
 } from "@chum/protocol";
 import { Attribution } from "@/components/Attribution";
@@ -35,7 +37,13 @@ interface LobbyBrowserProps {
   onRefreshRooms: () => void;
   onAuthWallet: (input: { wallet: string; signature: string; issuedAt: string }) => void;
   onClearWallet: () => void;
-  onCreateRoom: (input: { scenarioId: string; displayName?: string; maxPlayers?: number }) => void;
+  onCreateRoom: (input: {
+    mode?: RoomMode;
+    scenarioId?: string;
+    mint?: string;
+    displayName?: string;
+    maxPlayers?: number;
+  }) => void;
   onJoinRoom: (roomId: string, displayName?: string) => void;
 }
 
@@ -56,10 +64,14 @@ export function LobbyBrowser({
   onJoinRoom,
 }: LobbyBrowserProps) {
   const scenarios = welcome?.scenarios ?? [];
+  const liveInfo = welcome?.live;
+  const liveMarkets = liveInfo?.markets ?? [];
+  const [mode, setMode] = useState<RoomMode>("replay");
   const [serverInput, setServerInput] = useState(wsUrl);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [displayName, setDisplayName] = useState(defaultName);
   const [selectedScenario, setSelectedScenario] = useState<string>(initialScenarioId ?? "");
+  const [selectedMint, setSelectedMint] = useState<string>("");
   const [maxPlayers, setMaxPlayers] = useState<number>(8);
   const [joinCode, setJoinCode] = useState("");
 
@@ -78,6 +90,12 @@ export function LobbyBrowser({
   }, [scenarios, selectedScenario, initialScenarioId]);
 
   useEffect(() => {
+    if (liveMarkets.length === 0) return;
+    if (selectedMint && liveMarkets.some((entry) => entry.mint === selectedMint)) return;
+    setSelectedMint(liveMarkets[0]?.mint ?? "");
+  }, [liveMarkets, selectedMint]);
+
+  useEffect(() => {
     if (!welcome) return;
     setMaxPlayers((current) =>
       Math.min(welcome.limits.maxPlayers, Math.max(welcome.limits.minPlayers, current)),
@@ -90,6 +108,10 @@ export function LobbyBrowser({
   const activeScenario: PublicScenarioSummary | undefined = scenarios.find(
     (entry) => entry.id === selectedScenario,
   );
+  const activeLiveMarket: PublicLiveMarket | undefined = liveMarkets.find(
+    (entry) => entry.mint === selectedMint,
+  );
+  const liveAvailable = Boolean(liveInfo?.enabled && liveMarkets.length > 0);
 
   const statusTone =
     socketStatus === "connected" && welcome
@@ -102,13 +124,14 @@ export function LobbyBrowser({
     <div className="space-y-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="label">Replay battle royale · multiplayer</p>
+          <p className="label">Paper-trading battle royale · multiplayer</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-            Replay rooms
+            Arena rooms
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
             Create or join a paper-trading room over WebSocket. Positions stay hidden until a cut,
-            portfolios are marked to exit value, and prices come from cached CoinGecko candles.
+            portfolios are marked to exit value, and Replay (cached CoinGecko candles) is the default
+            with optional Live TWAP mode.
           </p>
         </div>
 
@@ -183,9 +206,73 @@ export function LobbyBrowser({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="label">Host a table</p>
-              <h2 className="mt-0.5 text-xl font-bold tracking-tight">Create Replay room</h2>
+              <h2 className="mt-0.5 text-xl font-bold tracking-tight">
+                {mode === "live" ? "Create Live TWAP room" : "Create Replay room"}
+              </h2>
             </div>
             <Attribution />
+          </div>
+
+          <div
+            className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-[#fafaf7] p-1"
+            role="group"
+            aria-label="Room mode"
+          >
+            <button
+              type="button"
+              aria-pressed={mode === "replay"}
+              onClick={() => setMode("replay")}
+              className={`rounded-lg px-3 py-2 text-left transition-colors ${
+                mode === "replay"
+                  ? "bg-white text-ink shadow-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <span className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span>Replay</span>
+                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] uppercase text-accent">
+                  Default
+                </span>
+              </span>
+              <span className="mt-0.5 block text-[10px] text-muted">
+                Offline deterministic 1m candles
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={mode === "live"}
+              onClick={() => setMode("live")}
+              className={`rounded-lg px-3 py-2 text-left transition-colors ${
+                mode === "live"
+                  ? "bg-white text-ink shadow-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <span className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span>Live</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] uppercase ${
+                    liveAvailable
+                      ? liveInfo?.state === "degraded"
+                        ? "bg-danger-soft text-danger"
+                        : "bg-warn-soft text-warn"
+                      : "bg-danger-soft text-danger"
+                  }`}
+                >
+                  {!welcome
+                    ? "Offline"
+                    : liveAvailable
+                      ? liveInfo?.state === "degraded"
+                        ? "Degraded"
+                        : "TWAP"
+                      : "Unavailable"}
+                </span>
+              </span>
+              <span className="mt-0.5 block text-[10px] text-muted">
+                Polled Coingecko onchain prices
+              </span>
+            </button>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -225,81 +312,208 @@ export function LobbyBrowser({
             </div>
           </div>
 
-          <div>
-            <p className="label mb-2">Choose scenario</p>
-            {scenarios.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 py-6 text-center text-xs text-muted">
-                {socketStatus === "connected"
-                  ? "Loading scenarios from server…"
-                  : "Connect to the game server to load Replay scenarios."}
-              </div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {scenarios.map((scenario) => {
-                  const active = scenario.id === selectedScenario;
-                  const badgeTone =
-                    scenario.kind === "crash"
-                      ? "bg-danger-soft text-danger"
-                      : "bg-accent-soft text-accent";
-                  return (
-                    <button
-                      key={scenario.id}
-                      type="button"
-                      onClick={() => setSelectedScenario(scenario.id)}
-                      className={`rounded-xl border p-4 text-left transition-colors ${
-                        active
-                          ? "border-ink bg-[#fafaf7]"
-                          : "border-line bg-white hover:border-[#c9c9c4]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeTone}`}
-                        >
-                          {scenario.kind}
-                        </span>
-                        <span
-                          className={`num text-xs font-bold ${
-                            scenario.changePct >= 0 ? "text-accent" : "text-danger"
+          {mode === "replay" ? (
+            <>
+              <div>
+                <p className="label mb-2">Choose scenario</p>
+                {scenarios.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 py-6 text-center text-xs text-muted">
+                    {socketStatus === "connected"
+                      ? "Loading scenarios from server…"
+                      : "Connect to the game server to load Replay scenarios."}
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {scenarios.map((scenario) => {
+                      const active = scenario.id === selectedScenario;
+                      const badgeTone =
+                        scenario.kind === "crash"
+                          ? "bg-danger-soft text-danger"
+                          : "bg-accent-soft text-accent";
+                      return (
+                        <button
+                          key={scenario.id}
+                          type="button"
+                          onClick={() => setSelectedScenario(scenario.id)}
+                          className={`rounded-xl border p-4 text-left transition-colors ${
+                            active
+                              ? "border-ink bg-[#fafaf7]"
+                              : "border-line bg-white hover:border-[#c9c9c4]"
                           }`}
                         >
-                          {formatPct(scenario.changePct)}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-sm font-bold">{scenario.symbol}</p>
-                      <p className="text-xs text-muted">{scenario.label}</p>
-                      <p className="num mt-2 text-[10px] text-muted">
-                        {scenario.candleCount.toLocaleString("en-US")} × 1m · fetched{" "}
-                        {formatDateTime(scenario.fetchedAt)}
-                      </p>
-                    </button>
-                  );
-                })}
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeTone}`}
+                            >
+                              {scenario.kind}
+                            </span>
+                            <span
+                              className={`num text-xs font-bold ${
+                                scenario.changePct >= 0 ? "text-accent" : "text-danger"
+                              }`}
+                            >
+                              {formatPct(scenario.changePct)}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-sm font-bold">{scenario.symbol}</p>
+                          <p className="text-xs text-muted">{scenario.label}</p>
+                          <p className="num mt-2 text-[10px] text-muted">
+                            {scenario.candleCount.toLocaleString("en-US")} × 1m · fetched{" "}
+                            {formatDateTime(scenario.fetchedAt)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {activeScenario && (
-            <div className="rounded-xl border border-line bg-[#fafaf7] px-4 py-3 text-xs leading-relaxed text-muted">
-              <p className="font-semibold text-ink">{activeScenario.context}</p>
-              <p className="mt-1 text-[11px]">{activeScenario.disclosure}</p>
-            </div>
+              {activeScenario && (
+                <div className="rounded-xl border border-line bg-[#fafaf7] px-4 py-3 text-xs leading-relaxed text-muted">
+                  <p className="font-semibold text-ink">{activeScenario.context}</p>
+                  <p className="mt-1 text-[11px]">{activeScenario.disclosure}</p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-primary w-full"
+                disabled={!welcome || !selectedScenario}
+                onClick={() =>
+                  onCreateRoom({
+                    mode: "replay",
+                    scenarioId: selectedScenario,
+                    ...(cleanedName ? { displayName: cleanedName } : {}),
+                    maxPlayers: Math.min(maxPlayersLimit, Math.max(minPlayers, maxPlayers || minPlayers)),
+                  })
+                }
+              >
+                Create Replay room
+              </button>
+            </>
+          ) : (
+            <>
+              {!welcome ? (
+                <div className="rounded-xl border border-dashed border-line bg-[#fafaf7] px-4 py-6 text-center text-xs text-muted">
+                  Connect to the game server to check Live Coingecko feed status.
+                </div>
+              ) : !liveAvailable ? (
+                <div className="space-y-3 rounded-xl border border-danger/25 bg-danger-soft px-4 py-4 text-xs text-danger">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold">Live mode is unavailable</p>
+                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold uppercase">
+                      Fallback ready
+                    </span>
+                  </div>
+                  <p className="leading-relaxed">
+                    {liveInfo?.reason ??
+                      "Live Coingecko price polling is not available on this server. No prices are fabricated."}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-primary text-xs"
+                    onClick={() => setMode("replay")}
+                  >
+                    Switch back to Replay (default)
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {liveInfo?.state === "degraded" && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/25 bg-danger-soft px-4 py-3 text-xs text-danger">
+                      <div>
+                        <p className="font-bold">Live feed degraded (backing off)</p>
+                        <p className="mt-0.5">
+                          {liveInfo.lastError ?? liveInfo.reason ?? "Coingecko polling failed."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-ghost px-3 py-1.5 text-xs"
+                        onClick={() => setMode("replay")}
+                      >
+                        Use Replay instead
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-line bg-[#fafaf7] px-4 py-3 text-[11px] text-muted">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        Poll {(liveInfo!.pollMs / 1000).toFixed(0)}s ·{" "}
+                        {(liveInfo!.twapWindowMs / 1000).toFixed(0)}s TWAP (min{" "}
+                        {liveInfo!.twapMinSamples} samples)
+                      </span>
+                      <span className="num uppercase">{liveInfo!.state.replace("_", " ")}</span>
+                    </div>
+                    <p className="mt-1">
+                      Batched via <code className="num">{liveInfo!.endpoint}</code> with TTL caching
+                      and exponential backoff. Marks use the minimum window reserve to resist
+                      thin-pool spikes.
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="label mb-2">Choose admitted Solana token</p>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {liveMarkets.map((market) => {
+                        const active = market.mint === selectedMint;
+                        return (
+                          <button
+                            key={market.mint}
+                            type="button"
+                            onClick={() => setSelectedMint(market.mint)}
+                            className={`rounded-xl border p-3.5 text-left transition-colors ${
+                              active
+                                ? "border-ink bg-[#fafaf7]"
+                                : "border-line bg-white hover:border-[#c9c9c4]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold uppercase text-accent">
+                                Admitted
+                              </span>
+                              <span className="num text-[11px] font-semibold text-muted">
+                                {formatUsdCompact(market.liquidityUsd)} liq
+                              </span>
+                            </div>
+                            <p className="mt-2 text-sm font-bold">{market.symbol}</p>
+                            <p className="truncate text-xs text-muted">{market.name}</p>
+                            <p className="num mt-1.5 text-[10px] text-muted">
+                              {market.dexId ?? "solana"} · basket{" "}
+                              {formatDateTime(market.basketFetchedAt)}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {activeLiveMarket && (
+                    <div className="rounded-xl border border-line bg-[#fafaf7] px-4 py-3 text-[11px] leading-relaxed text-muted">
+                      {activeLiveMarket.disclosure}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn-primary w-full"
+                    disabled={!welcome || !selectedMint}
+                    onClick={() =>
+                      onCreateRoom({
+                        mode: "live",
+                        mint: selectedMint,
+                        ...(cleanedName ? { displayName: cleanedName } : {}),
+                        maxPlayers: Math.min(maxPlayersLimit, Math.max(minPlayers, maxPlayers || minPlayers)),
+                      })
+                    }
+                  >
+                    Create Live room
+                  </button>
+                </>
+              )}
+            </>
           )}
-
-          <button
-            type="button"
-            className="btn-primary w-full"
-            disabled={!welcome || !selectedScenario}
-            onClick={() =>
-              onCreateRoom({
-                scenarioId: selectedScenario,
-                ...(cleanedName ? { displayName: cleanedName } : {}),
-                maxPlayers: Math.min(maxPlayersLimit, Math.max(minPlayers, maxPlayers || minPlayers)),
-              })
-            }
-          >
-            Create Replay room
-          </button>
         </section>
 
         <div className="space-y-6">
@@ -363,6 +577,15 @@ export function LobbyBrowser({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="num text-sm font-bold">{entry.id}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              entry.mode === "live"
+                                ? "bg-warn-soft text-warn"
+                                : "bg-accent-soft text-accent"
+                            }`}
+                          >
+                            {entry.mode}
+                          </span>
                           <span className="rounded-full border border-line bg-[#fafaf7] px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
                             {entry.status}
                           </span>
@@ -456,7 +679,7 @@ export function RoomWaitingLobby({
               Waiting in lobby
             </span>
             <span className="rounded-full border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">
-              {room.scenario.kind} replay
+              {room.mode === "live" ? "Live · Coingecko TWAP" : `${room.scenario.kind} replay`}
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -613,7 +836,9 @@ export function RoomWaitingLobby({
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="text-muted">Pool liquidity snapshot</dt>
+                <dt className="text-muted">
+                  {room.mode === "live" ? "Basket baseline liquidity" : "Pool liquidity snapshot"}
+                </dt>
                 <dd className="num font-semibold">{formatUsdCompact(room.token.liquidityUsd)}</dd>
               </div>
               <div className="flex justify-between py-1.5">

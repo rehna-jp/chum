@@ -52,6 +52,21 @@ test("every documented client message type parses", () => {
     maxPlayers: 8,
   });
 
+  const createLive = ok({
+    type: "create_room",
+    mode: "live",
+    mint: "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+    displayName: "Ada",
+    maxPlayers: 6,
+  });
+  assert.deepEqual(createLive, {
+    type: "create_room",
+    mode: "live",
+    mint: "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+    displayName: "Ada",
+    maxPlayers: 6,
+  });
+
   const join = ok({ type: "join_room", roomId: "ab12cd34", displayName: "Bo" });
   assert.equal(join.type === "join_room" && join.roomId, "AB12CD34", "room ids are normalised to upper case");
 
@@ -144,7 +159,7 @@ test("room ids and resume tokens are required together", () => {
   assert.equal(resumed.type === "join_room" && resumed.resume?.sessionToken, "tok");
 });
 
-test("create_room clamps maxPlayers to the spec's 2..16 range", () => {
+test("create_room clamps maxPlayers to the spec's 2..16 range and validates mode", () => {
   assert.equal(
     rejected({ type: "create_room", scenarioId: "s", maxPlayers: 1 }).code,
     "INVALID_FIELD",
@@ -155,6 +170,14 @@ test("create_room clamps maxPlayers to the spec's 2..16 range", () => {
   );
   assert.equal(
     rejected({ type: "create_room", scenarioId: "s", maxPlayers: 4.5 }).code,
+    "INVALID_FIELD",
+  );
+  assert.equal(
+    rejected({ type: "create_room", mode: "paper", scenarioId: "s" }).code,
+    "INVALID_FIELD",
+  );
+  assert.equal(
+    rejected({ type: "create_room", mode: "live", scenarioId: "s" }).code,
     "INVALID_FIELD",
   );
 });
@@ -186,5 +209,7 @@ test("private message types are identifiable so routing can be asserted", () => 
   assert.equal(isPrivateServerMessage({ type: "wallet_authed" } as ServerMessage), true);
   assert.equal(isPrivateServerMessage({ type: "risk_report" } as ServerMessage), true);
   assert.equal(isPrivateServerMessage({ type: "round_started" } as ServerMessage), false);
+  assert.equal(isPrivateServerMessage({ type: "live_mark" } as ServerMessage), false);
+  assert.equal(isPrivateServerMessage({ type: "live_status" } as ServerMessage), false);
   assert.equal(isPrivateServerMessage({ type: "cut" } as ServerMessage), false);
 });

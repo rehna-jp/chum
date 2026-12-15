@@ -19,17 +19,23 @@ import {
   DEFAULT_FEE_RATE,
   PROJECT_NAME,
   PROJECT_TAGLINE,
+  type StandingsReceiptInput,
 } from "@chum/core";
 import {
   MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   SOLANA_CLUSTER,
   parseClientMessageJson,
+  type CreateRoomMessage,
+  type PublicLiveFeedInfo,
   type ServerErrorCode,
   type ServerMessage,
 } from "@chum/protocol";
+import type { LivePriceFeed } from "@chum/data";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { LiveMarketCatalog, buildLiveFeedInfo } from "./live.js";
 import { Room, type RoomLimits } from "./room.js";
+import { unavailableMemoReceipt, type StandingsReceiptWriter } from "./receipt.js";
 import { ScenarioCatalog } from "./scenarios.js";
 import { verifyWalletAuthSignature } from "./wallet-auth.js";
 
@@ -44,6 +50,10 @@ export interface GameServerOptions {
   feeRate?: number;
   /** Wall-clock milliseconds per round. Spec 6.3: 5-10s in Replay. */
   tickMs?: number;
+  /** Wall-clock milliseconds per round in Live mode. Spec 6.3: 90s configurable. */
+  liveTickMs?: number;
+  /** Total rounds in a Live mode room. */
+  liveRounds?: number;
   /** Market time per real millisecond. 480x = 40 market minutes per 5s round. */
   speed?: number;
   maxRooms?: number;
@@ -51,12 +61,22 @@ export interface GameServerOptions {
   finishedRoomTtlMs?: number;
   heartbeatMs?: number;
   catalog?: ScenarioCatalog;
+  liveCatalog?: LiveMarketCatalog;
+  /** Live price poller; omitted/null keeps Live mode disabled with an honest error state. */
+  liveFeed?: LivePriceFeed | null;
+  liveUnavailableReason?: string | null;
+  /**
+   * Writes the devnet Memo receipt at game end. Omitted/null keeps the feature
+   * off (tests, and servers without a devnet signer) and reports `unavailable`.
+   */
+  receiptWriter?: StandingsReceiptWriter | null;
   log?: (line: string) => void;
   now?: () => number;
 }
 
-interface ResolvedOptions extends Required<Omit<GameServerOptions, "catalog" | "now">> {
+interface ResolvedOptions extends Required<Omit<GameServerOptions, "catalog" | "liveCatalog" | "now">> {
   catalog: ScenarioCatalog;
+  liveCatalog: LiveMarketCatalog;
   now: () => number;
 }
 
@@ -84,6 +104,8 @@ const DEFAULTS = {
   maxWinners: 3,
   feeRate: DEFAULT_FEE_RATE,
   tickMs: 5_000,
+  liveTickMs: 90_000,
+  liveRounds: 12,
   speed: 480,
   maxRooms: 32,
   finishedRoomTtlMs: 10 * 60_000,
@@ -105,6 +127,7 @@ function nowIso(now: () => number): string {
 
 export class GameServer {
   readonly catalog: ScenarioCatalog;
+  readonly liveCatalog: LiveMarketCatalog;
   readonly #options: ResolvedOptions;
   readonly #http: HttpServer;
   readonly #wss: WebSocketServer;
@@ -115,12 +138,25 @@ export class GameServer {
   readonly #roomSockets = new Map<string, Set<string>>();
   readonly #sessionTokens = new Map<string, string>();
   readonly #playerWallets = new Map<string, string>();
+  readonly #receiptWrites = new Set<string>();
+  readonly #liveFeed: LivePriceFeed | null;
+  readonly #liveUnavailableReason: string | null;
+  readonly #unsubscribeLive: (() => void) | null;
   readonly #startedAtMs: number;
 
+  #lastLiveKey = "";
   #heartbeat: NodeJS.Timeout | null = null;
   #listening = false;
 
   constructor(options: GameServerOptions = {}) {
+    const liveCatalog = options.liveCatalog ?? LiveMarketCatalog.load();
+    const liveFeed = options.liveFeed ?? null;
+    const liveUnavailableReason =
+      options.liveUnavailableReason ??
+      (liveFeed === null
+        ? "Live mode is not enabled on this server (no live Coingecko price feed configured). Replay mode remains available offline."
+        : liveCatalog.error);
+
     this.#options = {
       port: options.port ?? DEFAULTS.port,
       host: options.host ?? DEFAULTS.host,
@@ -131,21 +167,63 @@ export class GameServer {
       maxWinners: options.maxWinners ?? DEFAULTS.maxWinners,
       feeRate: options.feeRate ?? DEFAULTS.feeRate,
       tickMs: options.tickMs ?? DEFAULTS.tickMs,
+      liveTickMs: options.liveTickMs ?? DEFAULTS.liveTickMs,
+      liveRounds: options.liveRounds ?? DEFAULTS.liveRounds,
       speed: options.speed ?? DEFAULTS.speed,
       maxRooms: options.maxRooms ?? DEFAULTS.maxRooms,
       finishedRoomTtlMs: options.finishedRoomTtlMs ?? DEFAULTS.finishedRoomTtlMs,
       heartbeatMs: options.heartbeatMs ?? DEFAULTS.heartbeatMs,
+      liveCatalog,
+      liveFeed,
+      liveUnavailableReason,
+      receiptWriter: options.receiptWriter ?? null,
       catalog: options.catalog ?? ScenarioCatalog.load(),
       log: options.log ?? ((line: string) => console.log(line)),
       now: options.now ?? Date.now,
     };
 
     this.catalog = this.#options.catalog;
+    this.liveCatalog = liveCatalog;
+    this.#liveFeed = liveFeed;
+    this.#liveUnavailableReason = liveUnavailableReason;
+    this.#unsubscribeLive = liveFeed ? liveFeed.subscribe(() => this.notifyLivePoll()) : null;
     this.#startedAtMs = this.#options.now();
 
     this.#http = createServer((request, response) => this.#onHttp(request, response));
     this.#wss = new WebSocketServer({ server: this.#http, maxPayload: MAX_MESSAGE_BYTES });
     this.#wss.on("connection", (socket, request) => this.#onConnection(socket, request));
+  }
+
+  /** Current public status of Live mode and its Coingecko TWAP feed. */
+  liveInfo(): PublicLiveFeedInfo {
+    return buildLiveFeedInfo({
+      catalog: this.liveCatalog,
+      feed: this.#liveFeed,
+      unavailableReason: this.#liveUnavailableReason,
+    });
+  }
+
+  /** Refreshes running live rooms and notifies clients if live feed health changed. */
+  notifyLivePoll(): void {
+    for (const room of this.#rooms.values()) {
+      if (room.mode === "live" && room.status === "running") {
+        room.refreshLiveMark();
+        this.#route(room);
+      }
+    }
+    const info = this.liveInfo();
+    const key = `${info.state}|${info.lastError ?? ""}|${info.consecutiveFailures}`;
+    if (key !== this.#lastLiveKey) {
+      this.#lastLiveKey = key;
+      const message: ServerMessage = {
+        type: "live_status",
+        live: info,
+        serverTime: nowIso(this.#options.now),
+      };
+      for (const connection of this.#connections.values()) {
+        this.#send(connection, message);
+      }
+    }
   }
 
   /** Live options after defaults, for the banner and tests. */
@@ -196,6 +274,8 @@ export class GameServer {
   }
 
   async close(): Promise<void> {
+    this.#unsubscribeLive?.();
+    this.#liveFeed?.stop();
     if (this.#heartbeat !== null) {
       clearInterval(this.#heartbeat);
       this.#heartbeat = null;
@@ -230,6 +310,7 @@ export class GameServer {
   #onHttp(request: IncomingMessage, response: ServerResponse): void {
     const url = request.url ?? "/";
     if (request.method === "GET" && (url === "/health" || url === "/healthz")) {
+      const live = this.liveInfo();
       this.#json(response, 200, {
         ok: true,
         project: PROJECT_NAME,
@@ -238,7 +319,24 @@ export class GameServer {
         rooms: this.#rooms.size,
         connections: this.#connections.size,
         mode: "replay",
+        modes: live.enabled ? ["replay", "live"] : ["replay"],
         scenarios: this.catalog.list().map((scenario) => scenario.id),
+        live: {
+          enabled: live.enabled,
+          state: live.state,
+          reason: live.reason,
+          markets: live.markets.length,
+          pollMs: live.pollMs,
+          twapWindowMs: live.twapWindowMs,
+          twapMinSamples: live.twapMinSamples,
+          lastSuccessAt: live.lastSuccessAt,
+          lastError: live.lastError,
+        },
+        memoReceipts: {
+          enabled: this.#options.receiptWriter?.enabled ?? false,
+          cluster: "devnet",
+          feePayer: this.#options.receiptWriter?.feePayer ?? null,
+        },
         attribution: COINGECKO_ATTRIBUTION,
       });
       return;
@@ -315,6 +413,7 @@ export class GameServer {
       projectName: PROJECT_NAME,
       attribution: COINGECKO_ATTRIBUTION,
       scenarios: this.catalog.list(),
+      live: this.liveInfo(),
       limits: {
         minPlayers: this.#options.minPlayers,
         maxPlayers: this.#options.maxPlayers,
@@ -461,7 +560,7 @@ export class GameServer {
     }
   }
 
-  #handleCreateRoom(connection: Connection, message: { scenarioId: string; displayName?: string; maxPlayers?: number }): void {
+  #handleCreateRoom(connection: Connection, message: CreateRoomMessage): void {
     if (connection.roomId !== null) {
       this.#sendError(connection, "ALREADY_IN_ROOM", "Leave your current room first.");
       return;
@@ -470,22 +569,10 @@ export class GameServer {
       this.#sendError(connection, "TOO_MANY_ROOMS", "The server is at its room limit; try again shortly.");
       return;
     }
-    if (!this.catalog.has(message.scenarioId)) {
-      this.#sendError(
-        connection,
-        "UNKNOWN_SCENARIO",
-        `Unknown scenario "${message.scenarioId}". Known: ${this.catalog.ids().join(", ")}.`,
-      );
-      return;
-    }
 
-    const { entry, playback } = this.catalog.createPlayback(message.scenarioId, {
-      tickMs: this.#options.tickMs,
-      speed: this.#options.speed,
-    });
-
+    const mode = message.mode ?? "replay";
     const maxPlayers = Math.min(this.#options.maxPlayers, message.maxPlayers ?? this.#options.maxPlayers);
-    const limits: RoomLimits = {
+    const baseLimits = {
       minPlayers: this.#options.minPlayers,
       maxPlayers,
       startingBankrollUsd: this.#options.startingBankrollUsd,
@@ -493,25 +580,85 @@ export class GameServer {
       // A small room must still be winnable: never ask for more winners than seats.
       maxWinners: Math.min(this.#options.maxWinners, maxPlayers),
       feeRate: this.#options.feeRate,
-      tickMs: this.#options.tickMs,
     };
-    if (limits.maxPlayers < limits.minPlayers) {
+    if (baseLimits.maxPlayers < baseLimits.minPlayers) {
       this.#sendError(
         connection,
         "INVALID_FIELD",
-        `maxPlayers must be at least ${limits.minPlayers} on this server.`,
+        `maxPlayers must be at least ${baseLimits.minPlayers} on this server.`,
       );
       return;
     }
 
-    const room = new Room({
-      id: this.#allocateRoomId(),
-      scenario: entry.summary,
-      token: entry.token,
-      playback,
-      limits,
-      now: this.#options.now,
-    });
+    let room: Room;
+    let labelSymbol: string;
+
+    if (mode === "live") {
+      if (this.#liveFeed === null || this.liveCatalog.size === 0) {
+        this.#sendError(
+          connection,
+          "LIVE_UNAVAILABLE",
+          this.#liveUnavailableReason ??
+            this.liveCatalog.error ??
+            "Live mode is unavailable on this server. Replay mode remains available offline.",
+          "create_room",
+        );
+        return;
+      }
+      const mint = message.mint ?? "";
+      if (!this.liveCatalog.has(mint)) {
+        this.#sendError(
+          connection,
+          "UNKNOWN_TOKEN",
+          `Unknown live market "${mint}". Known: ${this.liveCatalog.mints().join(", ")}.`,
+          "create_room",
+        );
+        return;
+      }
+      const entry = this.liveCatalog.get(mint);
+      const createdAt = nowIso(this.#options.now);
+      const limits: RoomLimits = { ...baseLimits, tickMs: this.#options.liveTickMs };
+      room = new Room({
+        id: this.#allocateRoomId(),
+        mode: "live",
+        scenario: entry.buildScenario(createdAt),
+        token: entry.token,
+        liveSource: this.#liveFeed,
+        totalRounds: this.#options.liveRounds,
+        limits,
+        createdAt,
+        now: this.#options.now,
+      });
+      labelSymbol = `${entry.market.symbol} live`;
+    } else {
+      const scenarioId = message.scenarioId ?? "";
+      if (!this.catalog.has(scenarioId)) {
+        this.#sendError(
+          connection,
+          "UNKNOWN_SCENARIO",
+          `Unknown scenario "${scenarioId}". Known: ${this.catalog.ids().join(", ")}.`,
+          "create_room",
+        );
+        return;
+      }
+
+      const { entry, playback } = this.catalog.createPlayback(scenarioId, {
+        tickMs: this.#options.tickMs,
+        speed: this.#options.speed,
+      });
+      const limits: RoomLimits = { ...baseLimits, tickMs: this.#options.tickMs };
+      room = new Room({
+        id: this.#allocateRoomId(),
+        mode: "replay",
+        scenario: entry.summary,
+        token: entry.token,
+        playback,
+        limits,
+        now: this.#options.now,
+      });
+      labelSymbol = entry.summary.symbol;
+    }
+
     this.#rooms.set(room.id, room);
     this.#bind(connection, room);
 
@@ -523,9 +670,10 @@ export class GameServer {
       return;
     }
 
+    this.#syncLivePolling();
     this.#route(room);
     this.#options.log(
-      `[${PROJECT_NAME}] room ${room.id} created by ${joined.player.displayName} (${entry.summary.symbol}, ${room.totalRounds} rounds)`,
+      `[${PROJECT_NAME}] room ${room.id} created by ${joined.player.displayName} (${labelSymbol}, ${room.totalRounds} rounds)`,
     );
   }
 
@@ -636,7 +784,7 @@ export class GameServer {
       }
       this.#route(room);
       if (room.status !== "running") this.#onRoomFinished(room);
-    }, this.#options.tickMs);
+    }, room.limits.tickMs);
     timer.unref();
     this.#timers.set(room.id, timer);
   }
@@ -650,6 +798,7 @@ export class GameServer {
 
   #onRoomFinished(room: Room): void {
     this.#stopTimer(room.id);
+    this.#syncLivePolling();
     this.#options.log(
       `[${PROJECT_NAME}] room ${room.id} finished after ${room.round} rounds; ${room.playerCount} seats`,
     );
@@ -675,6 +824,8 @@ export class GameServer {
     }
     this.#roomSockets.delete(roomId);
     this.#rooms.delete(roomId);
+    this.#receiptWrites.delete(roomId);
+    this.#syncLivePolling();
   }
 
   #dropRoomIfEmpty(room: Room): void {
@@ -683,6 +834,20 @@ export class GameServer {
     this.#roomSockets.delete(room.id);
     this.#rooms.delete(room.id);
     this.#stopTimer(room.id);
+    this.#syncLivePolling();
+  }
+
+  /** Poll Coingecko only while at least one live room is open in lobby or running. */
+  #syncLivePolling(): void {
+    if (this.#liveFeed === null) return;
+    const hasActiveLiveRoom = [...this.#rooms.values()].some(
+      (room) => room.mode === "live" && room.status !== "finished",
+    );
+    if (hasActiveLiveRoom && !this.#liveFeed.running) {
+      this.#liveFeed.start();
+    } else if (!hasActiveLiveRoom && this.#liveFeed.running) {
+      this.#liveFeed.stop();
+    }
   }
 
   #allocateRoomId(): string {
@@ -701,10 +866,74 @@ export class GameServer {
     for (const event of room.drainEvents()) {
       if (event.audience === "room") {
         this.#sendToRoom(room.id, event.message);
+        if (event.message.type === "game_over") this.#issueMemoReceipt(room);
       } else {
         this.#sendToPlayer(event.playerId, event.message);
       }
     }
+  }
+
+  /**
+   * Writes the devnet memo receipt once, after `game_over` has gone out. The
+   * transaction is asynchronous, so the room gets `memo_receipt` when (and if)
+   * it confirms. Without a writer the room still gets a receipt-shaped message
+   * saying why nothing was written.
+   */
+  #issueMemoReceipt(room: Room): void {
+    if (this.#receiptWrites.has(room.id)) return;
+    this.#receiptWrites.add(room.id);
+
+    const input: StandingsReceiptInput = {
+      roomId: room.id,
+      scenarioId: room.scenario.id,
+      round: room.round,
+      totalRounds: room.totalRounds,
+      standings: room.finalResults,
+    };
+    const writer = this.#options.receiptWriter;
+    const serverTime = (): string => nowIso(this.#options.now);
+
+    if (writer === null) {
+      this.#sendToRoom(room.id, {
+        type: "memo_receipt",
+        roomId: room.id,
+        receipt: unavailableMemoReceipt(
+          input,
+          "Memo receipts are not configured on this server (no devnet signer).",
+        ),
+        serverTime: serverTime(),
+      });
+      return;
+    }
+
+    void writer
+      .write(input)
+      .then((receipt) => {
+        this.#sendToRoom(room.id, { type: "memo_receipt", roomId: room.id, receipt, serverTime: serverTime() });
+        if (receipt.status === "sent" && receipt.signature !== null) {
+          this.#options.log(
+            `[${PROJECT_NAME}] room ${room.id} memo receipt ${receipt.signature} (${receipt.cluster})`,
+          );
+        } else {
+          this.#options.log(
+            `[${PROJECT_NAME}] room ${room.id} memo receipt ${receipt.status}: ${receipt.error ?? "no details"}`,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        this.#options.log(`[${PROJECT_NAME}] room ${room.id} memo receipt threw: ${detail}`);
+        this.#sendToRoom(room.id, {
+          type: "memo_receipt",
+          roomId: room.id,
+          receipt: unavailableMemoReceipt(
+            input,
+            `The memo receipt could not be written: ${detail}`.slice(0, 500),
+            writer.feePayer,
+          ),
+          serverTime: serverTime(),
+        });
+      });
   }
 
   #sendToRoom(roomId: string, message: ServerMessage): void {

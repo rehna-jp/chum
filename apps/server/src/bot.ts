@@ -80,6 +80,7 @@ export class Bot extends EventEmitter {
   #sessionToken: string | null = null;
 
   scenarios: PublicScenarioSummary[] = [];
+  live: WelcomeMessage["live"] = undefined;
   room: PublicRoomState | null = null;
   portfolio: PortfolioMark | null = null;
   mark: PublicPriceMark | null = null;
@@ -164,6 +165,7 @@ export class Bot extends EventEmitter {
           this.#playerId = message.playerId;
           this.#sessionToken = message.sessionToken;
           this.scenarios = message.scenarios;
+          this.live = message.live;
           resolve(message);
         }
         this.#onMessage(message);
@@ -183,6 +185,16 @@ export class Bot extends EventEmitter {
     this.send({
       type: "create_room",
       scenarioId,
+      displayName: this.name,
+      ...(maxPlayers === undefined ? {} : { maxPlayers }),
+    });
+  }
+
+  createLiveRoom(mint: string, maxPlayers?: number): void {
+    this.send({
+      type: "create_room",
+      mode: "live",
+      mint,
       displayName: this.name,
       ...(maxPlayers === undefined ? {} : { maxPlayers }),
     });
@@ -255,10 +267,15 @@ export class Bot extends EventEmitter {
       case "round_started": {
         this.round = message.round;
         this.mark = message.mark;
-        if (!this.alive) return;
-        const decision = this.#decide(message.round, message.mark, message.nextCutRound);
+        if (!this.alive || message.mark.priceUsd === null) return;
+        const decision = this.#decide(message.round, message.mark.priceUsd, message.nextCutRound);
         this.#lastPrice = message.mark.priceUsd;
         for (const order of decision) this.placeOrder(order.side, order.sizeUsd);
+        return;
+      }
+
+      case "live_mark": {
+        this.mark = message.mark;
         return;
       }
 
@@ -371,12 +388,12 @@ export class Bot extends EventEmitter {
    */
   #decide(
     round: number,
-    mark: PublicPriceMark,
+    priceUsd: number,
     nextCutRound: number | null,
   ): Array<{ side: TradeSide; sizeUsd: number }> {
     const beforeCut = nextCutRound === round;
     const last = this.#lastPrice;
-    const rising = last !== null && mark.priceUsd >= last;
+    const rising = last !== null && priceUsd >= last;
     const hasPosition = (this.portfolio?.positions.length ?? 0) > 0;
     const orders: Array<{ side: TradeSide; sizeUsd: number }> = [];
 
@@ -400,7 +417,7 @@ export class Bot extends EventEmitter {
       }
       case "dip": {
         if (beforeCut && hasPosition) orders.push({ side: "sell", sizeUsd: this.#sellSize() });
-        else if (last !== null && mark.priceUsd < last * this.#dipThreshold) {
+        else if (last !== null && priceUsd < last * this.#dipThreshold) {
           orders.push({ side: "buy", sizeUsd: this.#sizeFor(0.3) });
         }
         break;
